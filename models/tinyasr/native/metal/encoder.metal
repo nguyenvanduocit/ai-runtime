@@ -9,8 +9,8 @@ struct P {
 };
 inline float sigmoid(float x) { return 1.f/(1.f+exp(-x)); }
 
-// Four SIMD groups compute a 32 x 32 tile. Read TinyASR's native SDOT
-// layout in 8-code words. Dequantized weights live only in threadgroup RAM.
+// Four SIMD groups compute a 32 x 32 tile. Read the CPU kernels' panels of 64
+// outputs in 8-code words. Dequantized weights live only in threadgroup RAM.
 template<bool quant>
 inline void project(device const float *x, device const uint *w, device const float *scales,
                     device const float *bias, device const float *skip, device float *out,
@@ -34,8 +34,8 @@ inline void project(device const float *x, device const uint *w, device const fl
         if(n<p.d){
             if(quant){
                 uint k=k0+h;
-                uint word=w[(n/8)*p.k+(k/8)*8+n%8];
-                float scale=scales[(n/8)*(p.k/64)*8+(k/64)*8+n%8];
+                uint word=w[(n/64)*p.k*8+(k/8)*64+n%64];
+                float scale=scales[(n/64)*p.k+(k/64)*64+n%64];
                 lo=half4(float4(as_type<char4>((word<<4)&0xf0f0f0f0u))*scale);
                 hi=half4(float4(as_type<char4>(word&0xf0f0f0f0u))*scale);
             } else {

@@ -8,20 +8,44 @@
  c-api = []
  
  [dependencies]
+--- a/build.rs
++++ b/build.rs
+@@ -0,0 +1,21 @@
++//! Compiles the matrix unit kernels of `native/cpu/sme.c` for the Apple Silicon build.
++use std::{env, path::PathBuf, process::Command};
++
++fn main() {
++    println!("cargo:rerun-if-changed=../../native/cpu/sme.c");
++    if env::var("TARGET").unwrap() != "aarch64-apple-darwin" || env::var_os("CARGO_FEATURE_ACCELERATE").is_none() {
++        return;
++    }
++    let dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
++    let run = |cmd: &mut Command| assert!(cmd.status().unwrap().success());
++    let object = dir.join("sme.o");
++    run(Command::new("xcrun").args(["clang", "-O3", "-mcpu=apple-m4", "-Wall", "-c", "../../native/cpu/sme.c", "-o"]).arg(&object));
++    run(Command::new("xcrun").args(["ar", "rcs"]).arg(dir.join("libtinysme.a")).arg(&object));
++    println!("cargo:rustc-link-search=native={}", dir.display());
++    println!("cargo:rustc-link-lib=static=tinysme");
++    // rustc leaves out clang's runtime, which saves the ZA state around SME calls.
++    let runtime = Command::new("xcrun").args(["clang", "--print-file-name=libclang_rt.osx.a"]).output().unwrap();
++    let runtime = PathBuf::from(String::from_utf8(runtime.stdout).unwrap().trim());
++    println!("cargo:rustc-link-search=native={}", runtime.parent().unwrap().display());
++    println!("cargo:rustc-link-lib=static=clang_rt.osx");
++}
 --- a/src/fbank.rs
 +++ b/src/fbank.rs
-@@ -8,6 +8,11 @@
- 
+@@ -9,6 +9,11 @@
  #[cfg(not(feature = "std"))]
  use crate::compat::{F32Ext, F64Ext};
-+
+ 
 +#[cfg(all(feature = "accelerate", target_os = "macos", target_arch = "aarch64"))]
 +#[allow(unsafe_code)]
 +#[path = "../../../apple.rs"]
 +pub(crate) mod apple;
- 
++
  pub const BINS: usize = 80;
  const LEN: usize = 400;
+ const SHIFT: usize = 160;
 @@ -97,6 +102,10 @@
              w[j] -= 0.97 * w[j - 1];
          }
@@ -213,8 +237,7 @@
          }
      }
 -    col
--}
-+}
+ }
 +
 +#[cfg(all(test, feature = "accelerate", target_os = "macos", target_arch = "aarch64"))]
 +include!("../../../check_apple.rs");
@@ -226,7 +249,7 @@
              Data::Int(q) if q.row == kk && q.group % 16 == 0 => {
 +                #[cfg(all(feature = "accelerate", target_os = "macos", target_arch = "aarch64"))]
 +                if q.bits == 4 && q.group == 64
-+                    && let Some(packed) = crate::kernels::pack::dot4(&q.raw, &q.scale, rows, kk)
++                    && let Some(packed) = crate::kernels::pack::wide(&q.raw, &q.scale, rows, kk)
 +                {
 +                    return Ok(Linear { w: Weight::Int(packed), b });
 +                }
@@ -852,7 +875,7 @@
      embed: ZapEmbed,
      stacks: Vec<ZapStack>,
      out_norm: RmsNorm,
-@@ -819,7 +839,26 @@
+@@ -819,16 +839,35 @@
          let out_norm = RmsNorm::load(w, "encoder.out_norm")?;
          let embed = ZapEmbed::load(w, d0)?;
  
@@ -864,8 +887,8 @@
 +            backend: None,
 +            embed, stacks, out_norm, d0, enc_dim, ds_max, out_ds
 +        })
-+    }
-+
+     }
+ 
 +    fn embedding(&self, feats: &[f32], t: usize) -> (Vec<f32>, usize) {
 +        #[cfg(feature = "accelerate")]
 +        if let Some(run) = &self.frontend {
@@ -877,10 +900,11 @@
 +            give(out);
 +        }
 +        self.embed.forward(feats, t)
-     }
- 
++    }
++
      /// Encode fbank features `(t x 80)` -> `(t_out x enc_dim)`.
-@@ -828,7 +867,7 @@
+     /// `chunk_size == 0` runs full-context; `chunk_size > 0` runs causal chunked streaming with `left_frames`.
+     pub fn encode(&self, feats: &[f32], t: usize, lang_vec: &[f32], chunk_size: usize, left_frames: usize) -> (Vec<f32>, usize) {
          if t < 7 || feats.len() < t * 80 || lang_vec.len() != self.d0 {
              return (Vec::new(), 0);
          }
@@ -906,7 +930,7 @@
          }
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -153,7 +153,69 @@
+@@ -153,7 +153,71 @@
      exec: Option<alloc::sync::Arc<par::Exec>>,
  }
  
@@ -935,6 +959,8 @@
 +pub use model::tdt::{Predictor, Score};
 +#[cfg(feature = "accelerate")]
 +pub use vad::Detector;
++#[cfg(all(feature = "accelerate", target_os = "macos", target_arch = "aarch64"))]
++pub use kernels::sme::supported;
 +
  impl Models {
 +    pub fn batched_vad(&self) -> bool {
@@ -988,33 +1014,230 @@
      /// From b (n x k): row j holds the weights of output column j (PyTorch Linear layout).
      pub fn from_rows(b: &[f32], n: usize, k: usize) -> Packed {
          let mut data = vec![0.0; n.div_ceil(NR) * k * NR];
-@@ -1579,6 +1582,11 @@
-     s: Vec<f32>, // pairs x k / group x 4: the scale of each lane of a 2 x 2 block (the row's part of it)
+@@ -102,6 +105,10 @@
  }
  
+ fn gemm_rows(a: &[f32], b: &Packed, bias: Option<&[f32]>, out: &mut [f32]) {
++    #[cfg(all(feature = "accelerate", target_os = "macos", target_arch = "aarch64"))]
++    if out.len() > b.n {
++        return sme::float(a, b, bias, out);
++    }
+     blocked(a, b, bias, out);
+ }
+ 
+@@ -1553,12 +1560,24 @@
+     Pair,
+     /// Panels of 8 outputs, 4 outputs x 4 k per vector (`sdot` by element).
+     Dot4,
++    /// Panels of 64 outputs, 64 outputs x 4 k (int8) or 8 k (int4) per 256 bytes (Apple matrix unit, `sme`).
++    #[allow(dead_code)]
++    Wide,
+ }
+ 
+ impl Lay {
++    /// The layout of this CPU's kernels.
++    fn native() -> Lay {
++        match path() {
++            Path::Dot if cfg!(all(feature = "accelerate", target_os = "macos", target_arch = "aarch64")) => Lay::Wide,
++            Path::Dot => Lay::Dot4,
++            _ => Lay::Pair,
++        }
++    }
++
+     /// Outputs per panel.
+     fn width(self) -> usize {
+-        8
++        if self == Lay::Wide { 64 } else { 8 }
+     }
+ }
+ 
+@@ -1570,6 +1589,8 @@
+         (Lay::Pair, true) => ((o / 2) * 16 + (o % 2) * 8 + (kk / 16) * 64 + kk % 8, (kk / 8) % 2 == 1),
+         (Lay::Dot4, false) => ((kk / 4) * 32 + (o / 4) * 16 + (o % 4) * 4 + kk % 4, false),
+         (Lay::Dot4, true) => ((kk / 8) * 32 + (o / 4) * 16 + (o % 4) * 4 + kk % 4, (kk / 4) % 2 == 1),
++        (Lay::Wide, false) => ((kk / 4) * 256 + o * 4 + kk % 4, false),
++        (Lay::Wide, true) => ((kk / 8) * 256 + o * 4 + kk % 4, (kk / 4) % 2 == 1),
+     }
+ }
+ 
+@@ -1578,13 +1599,22 @@
+     q: Vec<i8>,   // ceil(m / 2) pairs x 2k
+     s: Vec<f32>, // pairs x k / group x 4: the scale of each lane of a 2 x 2 block (the row's part of it)
+ }
++
 +#[cfg(all(feature = "accelerate", target_os = "macos", target_arch = "aarch64"))]
 +#[allow(unsafe_code)]
 +#[path = "../../../native/cpu/pack.rs"]
 +pub(crate) mod pack;
 +
++#[cfg(all(feature = "accelerate", target_os = "macos", target_arch = "aarch64"))]
++#[allow(unsafe_code)]
++#[path = "../../../native/cpu/sme.rs"]
++pub mod sme;
+ 
  impl Quant {
      /// From codes (int8 values, or int4 in -8..=7) and the scale of each (row, group); `group` divides k and is a
      /// multiple of 16.
-@@ -1990,9 +1998,11 @@
-         let bias = bias.unwrap_or(if zero.is_empty() { &ZERO_BIAS[..np * 8] } else { &zero });
-         let mut out = crate::pool::any(m * n); // every value is written
-         let work = m * n * k;
--        let mb = crate::par::block_rows(m, 32);
-         let threads = crate::par::threads();
--        if threads > 1 && m.div_ceil(mb) < 2 * threads && np >= 2 * threads && work >= crate::par::MIN_WORK {
-+        let row_split = cfg!(all(feature = "accelerate", target_os = "macos", target_arch = "aarch64"))
-+            && self.int4 && !wide && m >= 8 * threads;
-+        let mb = if row_split { m.div_ceil(threads).next_multiple_of(4).min(32) } else { crate::par::block_rows(m, 32) };
-+        if !row_split && threads > 1 && m.div_ceil(mb) < 2 * threads && np >= 2 * threads && work >= crate::par::MIN_WORK {
-             let (q, sa) = if wide { pack_rows16(a, m / 2, k, g) } else { pack_rows(a, m, k, g) };
-             let pg = np.div_ceil(4 * threads);
-             let parts = crate::par::map(np.div_ceil(pg), work, |grp| {
-@@ -4358,6 +4368,34 @@
+     pub fn new(n: usize, k: usize, group: usize, int4: bool, code: impl Fn(usize, usize) -> i8, scale: impl Fn(usize, usize) -> f32) -> Quant {
+-        let lay = if path() == Path::Dot { Lay::Dot4 } else { Lay::Pair };
+-        Quant::with_layout(n, k, group, int4, lay, code, scale)
++        Quant::with_layout(n, k, group, int4, Lay::native(), code, scale)
+     }
+ 
+     /// `lay`: the layout of the path that will multiply it.
+@@ -1658,6 +1688,10 @@
+         let per = if wide { 2 } else { 1 }; // rows of the product per row of `a`
+         assert!(m % per == 0 && a.len() >= m / per * self.k);
+         let a = &a[..m / per * self.k];
++        #[cfg(all(feature = "accelerate", target_os = "macos", target_arch = "aarch64"))]
++        if self.lay == Lay::Wide {
++            return sme::quant(self, a, m, bias, wide);
++        }
+         let path = path();
+         assert!(!wide || !matches!(path, Path::F32 | Path::X86), "16-bit activations: integer kernels only");
+         if !matches!(path, Path::F32 | Path::X86) && self.lay == Lay::Dot4 {
+@@ -2093,9 +2127,9 @@
+                 // rows of 8 outputs `st` apart from op (asserted here).
+                 unsafe {
+                     if self.int4 {
+-                        neon::panel4::<true>(q.as_ptr(), sa.as_ptr(), rows, w.as_ptr(), sw.as_ptr(), k, ng, g, b8.as_ptr(), op, st)
++                        neon::panel4::<true, false>(q.as_ptr(), sa.as_ptr(), rows, w.as_ptr(), sw.as_ptr(), k, ng, g, b8.as_ptr(), op, st)
+                     } else {
+-                        neon::panel4::<false>(q.as_ptr(), sa.as_ptr(), rows, w.as_ptr(), sw.as_ptr(), k, ng, g, b8.as_ptr(), op, st)
++                        neon::panel4::<false, false>(q.as_ptr(), sa.as_ptr(), rows, w.as_ptr(), sw.as_ptr(), k, ng, g, b8.as_ptr(), op, st)
+                     }
+                 }
+                 for (r, p) in part.chunks_exact(8).enumerate() {
+@@ -2770,13 +2804,13 @@
+     /// row r's sums + bias at out + r * stride.
+     #[allow(clippy::too_many_arguments)]
+     #[target_feature(enable = "dotprod")]
+-    pub unsafe fn panel4<const INT4: bool>(q: *const i8, sa: *const f32, rows: usize, w: *const u8, sw: *const f32, k: usize, ng: usize, g: usize, bias: *const f32, out: *mut f32, stride: usize) {
++    pub unsafe fn panel4<const INT4: bool, const WIDE: bool>(q: *const i8, sa: *const f32, rows: usize, w: *const u8, sw: *const f32, k: usize, ng: usize, g: usize, bias: *const f32, out: *mut f32, stride: usize) {
+         let mut r = 0;
+         // SAFETY: the caller's: rows of k codes in q and of ng scales in sa, a panel, 8 bias values, rows of 8 outputs.
+         unsafe {
+             macro_rules! go {
+                 ($n:literal) => {{
+-                    dot4::<$n, INT4>(q.add(r * k), sa.add(r * ng), w, sw, k, ng, g, bias, out.add(r * stride), stride);
++                    dot4::<$n, INT4, WIDE>(q.add(r * k), sa.add(r * ng), w, sw, k, ng, g, bias, out.add(r * stride), stride);
+                     r += $n;
+                 }};
+             }
+@@ -2794,11 +2828,12 @@
+     /// dotprod, `sdot` layout: R (1, 2, 4, 8) rows x 8 outputs. Per 16 k: each row's 16 activations in one register,
+     /// used by lane (4 k each) against 2 vectors of 4 outputs x 4 k, two k-steps' weights loaded at a time (R = 8: 16
+     /// accumulators, 8 activation rows and 4 weight vectors live); one accumulator per (row, 4 outputs), lane = output.
+-    /// Each row's sums are the same whatever R is.
++    /// Each row's sums are the same whatever R is. `WIDE`: 8 of the 64 outputs of a `Lay::Wide` panel, whose k-steps
++    /// lie 256 bytes apart instead of 32.
+     #[allow(clippy::too_many_arguments)]
+     #[inline]
+     #[target_feature(enable = "dotprod")]
+-    unsafe fn dot4<const R: usize, const INT4: bool>(a: *const i8, sa: *const f32, w: *const u8, sw: *const f32, k: usize, ng: usize, g: usize, bias: *const f32, out: *mut f32, stride: usize) {
++    unsafe fn dot4<const R: usize, const INT4: bool, const WIDE: bool>(a: *const i8, sa: *const f32, w: *const u8, sw: *const f32, k: usize, ng: usize, g: usize, bias: *const f32, out: *mut f32, stride: usize) {
+         // SAFETY: the caller (`panel4`) guarantees R rows of k activations and ng scales each, a panel, 8 bias values
+         // and R rows of 8 outputs.
+         unsafe {
+@@ -2808,6 +2843,7 @@
+                 return;
+             }
+             let mask = vdupq_n_s8(0xf0u8 as i8);
++            let (step, width) = if WIDE { (256, 64) } else { (32, 8) };
+             let mut wp = w as *const i8;
+             let mut a_off = 0usize;
+             for c in 0..ng {
+@@ -2833,18 +2869,18 @@
+                         let v0 = vld1q_s8(wp);
+                         let v1 = vld1q_s8(wp.add(16));
+                         half!((vshlq_n_s8::<4>(v0), vshlq_n_s8::<4>(v1)), (vandq_s8(v0, mask), vandq_s8(v1, mask)), "0", "1");
+-                        let v2 = vld1q_s8(wp.add(32));
+-                        let v3 = vld1q_s8(wp.add(48));
++                        let v2 = vld1q_s8(wp.add(step));
++                        let v3 = vld1q_s8(wp.add(step + 16));
+                         half!((vshlq_n_s8::<4>(v2), vshlq_n_s8::<4>(v3)), (vandq_s8(v2, mask), vandq_s8(v3, mask)), "2", "3");
+-                        wp = wp.add(64);
++                        wp = wp.add(2 * step);
+                     } else {
+-                        half!((vld1q_s8(wp), vld1q_s8(wp.add(16))), (vld1q_s8(wp.add(32)), vld1q_s8(wp.add(48))), "0", "1");
+-                        half!((vld1q_s8(wp.add(64)), vld1q_s8(wp.add(80))), (vld1q_s8(wp.add(96)), vld1q_s8(wp.add(112))), "2", "3");
+-                        wp = wp.add(128);
++                        half!((vld1q_s8(wp), vld1q_s8(wp.add(16))), (vld1q_s8(wp.add(step)), vld1q_s8(wp.add(step + 16))), "0", "1");
++                        half!((vld1q_s8(wp.add(2 * step)), vld1q_s8(wp.add(2 * step + 16))), (vld1q_s8(wp.add(3 * step)), vld1q_s8(wp.add(3 * step + 16))), "2", "3");
++                        wp = wp.add(4 * step);
+                     }
+                     a_off += 16;
+                 }
+-                let (s0, s1) = (vld1q_f32(sw.add(c * 8)), vld1q_f32(sw.add(c * 8 + 4)));
++                let (s0, s1) = (vld1q_f32(sw.add(c * width)), vld1q_f32(sw.add(c * width + 4)));
+                 for r in 0..R {
+                     let x = *sa.add(r * ng + c);
+                     accf[r][0] = vfmaq_f32(accf[r][0], vcvtq_f32_s32(acc[r][0]), vmulq_n_f32(s0, x));
+@@ -4215,7 +4251,7 @@
+     if use_int8 && dh >= 16 && dh % 16 == 0 && rows >= 128 && tk >= 128 {
+         let group = if dh % 64 == 0 { 64 } else if dh % 32 == 0 { 32 } else { 16 };
+         let ng = dh / group;
+-        let lay = if p == Path::Dot { Lay::Dot4 } else { Lay::Pair };
++        let lay = Lay::native();
+         let wd = lay.width();
+         let pb = dh * wd;
+         let np = tk.div_ceil(wd);
+@@ -4234,10 +4270,9 @@
+                 for st in 0..group / 8 {
+                     quant8(&x[st * 8..st * 8 + 8], inv, &mut qrow[st * 8..st * 8 + 8]);
+                 }
+-                if lay == Lay::Dot4 {
++                if lay != Lay::Pair {
+                     for kk4 in 0..group / 4 {
+-                        let kk = c * group + kk4 * 4;
+-                        let off = (kk / 4) * 32 + (o / 4) * 16 + (o % 4) * 4;
++                        let off = place(lay, false, o, c * group + kk4 * 4).0;
+                         for l in 0..4 {
+                             dst_p[off + l] = qrow[kk4 * 4 + l] as u8;
+                         }
+@@ -4272,18 +4307,18 @@
+         const G: usize = 64;
+         let k_pad = tk.next_multiple_of(G);
+         let ng = k_pad / G;
+-        let lay = if p == Path::Dot { Lay::Dot4 } else { Lay::Pair };
++        let lay = Lay::native();
+         let wd = lay.width();
+         let pb = k_pad * wd;
+         let np = dh.div_ceil(wd);
+         let mut w = vec![0u8; np * pb];
+         let mut s = crate::pool::zeros(np * ng * wd);
+-        // Process 8 output columns (1 full panel) per group of 64 time steps to read V with sequential 8-float loads.
++        // Process 8 output columns (a panel or a part of one) per group of 64 time steps to read V with sequential 8-float loads.
+         let mut tile = [[0f32; G]; 8];
+         let mut qbuf = [0i8; G];
+-        for jp in 0..np {
+-            let j0 = jp * wd;
+-            let cols = wd.min(dh - j0);
++        for j0 in (0..dh).step_by(8) {
++            let (jp, base) = (j0 / wd, j0 % wd);
++            let cols = 8.min(dh - j0);
+             let dst_p = &mut w[jp * pb..(jp + 1) * pb];
+             for c in 0..ng {
+                 let t0 = c * G;
+@@ -4303,14 +4338,13 @@
+                 for o in 0..cols {
+                     let max = absmax(&tile[o]);
+                     let inv = if max > 0.0 { 127.0 / max } else { 0.0 };
+-                    s[(jp * ng + c) * wd + o] = max / 127.0;
++                    s[(jp * ng + c) * wd + base + o] = max / 127.0;
+                     for st in 0..G / 8 {
+                         quant8(&tile[o][st * 8..st * 8 + 8], inv, &mut qbuf[st * 8..st * 8 + 8]);
+                     }
+-                    if lay == Lay::Dot4 {
++                    if lay != Lay::Pair {
+                         for kk4 in 0..G / 4 {
+-                            let kk = t0 + kk4 * 4;
+-                            let off = (kk / 4) * 32 + (o / 4) * 16 + (o % 4) * 4;
++                            let off = place(lay, false, base + o, t0 + kk4 * 4).0;
+                             for l in 0..4 {
+                                 dst_p[off + l] = qbuf[kk4 * 4 + l] as u8;
+                             }
+@@ -4358,6 +4392,34 @@
      pub b: Option<Vec<f32>>,
  }
  
@@ -1039,7 +1262,7 @@
 +    pub(crate) fn gpu_panels(&self, n: usize, k: usize) -> Option<(&[u8], &[f32])> {
 +        match self {
 +            Self::F32(p) if p.n == n && p.k == k => Some((&[], &p.data)),
-+            Self::Int(q) if q.n == n && q.k == k && q.lay == Lay::Dot4 && q.int4 && q.group == 64 =>
++            Self::Int(q) if q.n == n && q.k == k && q.lay == Lay::Wide && q.int4 && q.group == 64 =>
 +                Some((&q.w, &q.s)),
 +            _ => None,
 +        }

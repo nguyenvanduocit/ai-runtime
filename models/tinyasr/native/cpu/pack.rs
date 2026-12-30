@@ -1,8 +1,8 @@
-//! Direct TZF INT4 -> SDOT panel conversion for the Apple Silicon encoder.
+//! Direct TZF INT4 -> matrix unit panel conversion for the Apple Silicon encoder.
 use super::{Lay, Path, Quant, path};
 use core::arch::aarch64::*;
 
-pub(crate) fn dot4(raw: &[u8], scales: &[f32], n: usize, k: usize) -> Option<Quant> {
+pub(crate) fn wide(raw: &[u8], scales: &[f32], n: usize, k: usize) -> Option<Quant> {
     if path() != Path::Dot || n % 8 != 0 || k % 64 != 0 || k == 0 {
         return None;
     }
@@ -10,21 +10,26 @@ pub(crate) fn dot4(raw: &[u8], scales: &[f32], n: usize, k: usize) -> Option<Qua
     if raw.len() != len / 2 || scales.len() != len / 64 {
         return None;
     }
-    let mut w = vec![0; raw.len()];
-    let mut s = vec![0.; scales.len()];
+    let outputs = n.next_multiple_of(64);
+    let mut w = vec![0; outputs * k / 2];
     let ng = k / 64;
-    for panel in 0..n / 8 {
-        let offset = panel * k * 4;
+    let mut s = vec![0.; outputs * ng];
+    for eight in 0..n / 8 {
+        let offset = eight * k * 4;
+        // A panel holds 64 outputs, so these eight rows fill 32 of every 256 bytes.
+        let (panel, column) = (eight / 8, eight % 8 * 8);
+        let start = panel * k * 32 + column * 4;
         for g in 0..ng {
             for row in 0..8 {
-                s[(panel * ng + g) * 8 + row] = scales[(panel * 8 + row) * ng + g] * 0.0625;
+                s[(panel * ng + g) * 64 + column + row] =
+                    scales[(eight * 8 + row) * ng + g] * 0.0625;
             }
         }
         // Each load consumes 32 codes from one of eight rows. Four pairs
-        // of rows are interleaved to make four consecutive 32-byte steps.
+        // of rows are interleaved to make four 32-byte steps, 256 bytes apart.
         for col in (0..k / 2).step_by(16) {
             // SAFETY: n and k are complete panels. All 16-byte loads stay
-            // within their row. Both 64-byte stores fit the panel's 4*k bytes.
+            // within their row. The 32-byte steps stay within the panel.
             unsafe {
                 let row = |i: usize| {
                     let p = raw.as_ptr().add(offset + i * (k / 2) + col);
@@ -45,25 +50,29 @@ pub(crate) fn dot4(raw: &[u8], scales: &[f32], n: usize, k: usize) -> Option<Qua
                 };
                 let (a, b, c, d) = (row(0), row(1), row(2), row(3));
                 let (e, f, g, h) = (row(4), row(5), row(6), row(7));
-                let dst = w.as_mut_ptr().add(offset + col * 8).cast::<u64>();
+                let dst = w.as_mut_ptr().add(start + col * 64);
                 let pair = |x| vreinterpretq_u64_u32(x);
-                vst4q_u64(
-                    dst,
-                    uint64x2x4_t(
-                        pair(vzip1q_u32(a, b)),
-                        pair(vzip1q_u32(c, d)),
-                        pair(vzip1q_u32(e, f)),
-                        pair(vzip1q_u32(g, h)),
-                    ),
+                let step = |i: usize, ab, cd, ef, gh| {
+                    let (ab, cd, ef, gh) = (pair(ab), pair(cd), pair(ef), pair(gh));
+                    let put = |at, x| vst1q_u8(dst.add(at), vreinterpretq_u8_u64(x));
+                    put(i * 256, vzip1q_u64(ab, cd));
+                    put(i * 256 + 16, vzip1q_u64(ef, gh));
+                    put(i * 256 + 256, vzip2q_u64(ab, cd));
+                    put(i * 256 + 272, vzip2q_u64(ef, gh));
+                };
+                step(
+                    0,
+                    vzip1q_u32(a, b),
+                    vzip1q_u32(c, d),
+                    vzip1q_u32(e, f),
+                    vzip1q_u32(g, h),
                 );
-                vst4q_u64(
-                    dst.add(8),
-                    uint64x2x4_t(
-                        pair(vzip2q_u32(a, b)),
-                        pair(vzip2q_u32(c, d)),
-                        pair(vzip2q_u32(e, f)),
-                        pair(vzip2q_u32(g, h)),
-                    ),
+                step(
+                    2,
+                    vzip2q_u32(a, b),
+                    vzip2q_u32(c, d),
+                    vzip2q_u32(e, f),
+                    vzip2q_u32(g, h),
                 );
             }
         }
@@ -73,7 +82,7 @@ pub(crate) fn dot4(raw: &[u8], scales: &[f32], n: usize, k: usize) -> Option<Qua
         k,
         group: 64,
         int4: true,
-        lay: Lay::Dot4,
+        lay: Lay::Wide,
         w,
         s,
     })
@@ -84,7 +93,7 @@ fn packed_bytes_match_reference() {
     if path() != Path::Dot {
         return;
     }
-    for (n, k) in [(8, 64), (16, 256), (400, 384), (512, 1536)] {
+    for (n, k) in [(8, 64), (16, 256), (400, 384), (512, 1536), (72, 128)] {
         let raw: Vec<_> = (0..n * k / 2)
             .map(|i| ((i * 37) ^ (i / 11)) as u8)
             .collect();
@@ -100,7 +109,7 @@ fn packed_bytes_match_reference() {
             },
             |r, c| scales[r * (k / 64) + c],
         );
-        let fast = dot4(&raw, &scales, n, k).unwrap();
+        let fast = wide(&raw, &scales, n, k).unwrap();
         assert_eq!(fast.w, reference.w);
         assert_eq!(fast.s, reference.s);
     }

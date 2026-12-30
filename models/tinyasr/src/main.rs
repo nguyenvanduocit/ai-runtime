@@ -74,6 +74,10 @@ fn default_threads() -> usize {
 }
 
 fn run() -> Result<(), String> {
+    #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "accelerate"))]
+    if !tinyasr::supported() {
+        return Err("TinyASR needs a Mac with an M4 chip or later".into());
+    }
     let mut device = String::from("cpu");
     let mut speech_mode = String::from("none");
     let mut threads = None;
