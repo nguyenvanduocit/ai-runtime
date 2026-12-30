@@ -180,8 +180,10 @@ fn chunks(text: &str) -> Vec<String> {
 impl<'a> Engine<'a> {
     pub fn new(w: &'a Weights) -> Self {
         let dict = "models/sea_g2p.bin";
-        let (g2p, norm, tok, presets, backbone) = std::thread::scope(|s| {
+        let (g2p, norm, tok, presets, backbone, acoustic) = std::thread::scope(|s| {
             let backbone = s.spawn(|| Transformer::new(w, false));
+            let acoustic = s.spawn(|| Transformer::new(w, true));
+            s.spawn(|| w.touch());
             let tok = s.spawn(|| Tokenizer::from_file("models/int8/tokenizer.json").unwrap());
             let presets = s.spawn(|| voices(w));
             let g2p = G2PEngine::new(dict).expect("missing G2P dictionary");
@@ -195,13 +197,14 @@ impl<'a> Engine<'a> {
                 tok.join().unwrap(),
                 presets.join().unwrap(),
                 backbone.join().unwrap(),
+                acoustic.join().unwrap(),
             )
         });
         Self {
             work: RefCell::new(Workspace {
                 backbone,
                 previous: Prompt::default(),
-                acoustic: Transformer::new(w, true),
+                acoustic,
                 codec: Codec::new(w),
                 hidden: Vec::new(),
                 draft: Draft::new(),

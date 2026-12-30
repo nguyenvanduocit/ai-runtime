@@ -11,57 +11,7 @@ void vn_mm(const float *x, const float *w, float *out, int m, int n, int k, int 
                 ldw, 0, out, ldo);
 }
 
-void vn_q8(const int8_t *x, const int8_t *w, int32_t *out, int m, int n, int k) {
-    // A verifier tile reuses each weight vector for all four speculative
-    // rows. Partition output columns so a worker owns its complete tile.
-    if (m == 4) {
-        const int tasks = 4;
-        dispatch_apply(tasks, DISPATCH_APPLY_AUTO, ^(size_t task) {
-          for (int col = task * 4; col < n; col += 4 * tasks) {
-              int32x4_t sums[4][4] = {0};
-              for (int t = 0; t < k; t += 16) {
-                  int8x16_t a[4];
-#pragma unroll
-                  for (int i = 0; i < 4; i++)
-                      a[i] = vld1q_s8(x + i * k + t);
-#pragma unroll
-                  for (int j = 0; j < 4; j++) {
-                      int8x16_t b = vld1q_s8(w + (col + j) * k + t);
-#pragma unroll
-                      for (int i = 0; i < 4; i++)
-                          sums[i][j] = vdotq_s32(sums[i][j], a[i], b);
-                  }
-              }
-              for (int i = 0; i < 4; i++)
-                  for (int j = 0; j < 4; j++)
-                      out[i * n + col + j] = vaddvq_s32(sums[i][j]);
-          }
-        });
-        return;
-    }
-    // Each task shares input loads across four independent output channels.
-    const int jobs = m * n / 4;
-    const int tasks = (size_t)jobs * k >= 65536 ? 4 : 1;
-    void (^run)(size_t) = ^(size_t task) {
-      for (int group = jobs * task / tasks; group < jobs * (task + 1) / tasks; group++) {
-          const int off = group * 4;
-          const int8_t *a = x + (off / n) * k, *b = w + (off % n) * k;
-          int32x4_t acc[4] = {0};
-          for (int t = 0; t < k; t += 16) {
-              int8x16_t v = vld1q_s8(a + t);
-#pragma unroll
-              for (int j = 0; j < 4; j++)
-                  acc[j] = vdotq_s32(acc[j], v, vld1q_s8(b + j * k + t));
-          }
-          for (int j = 0; j < 4; j++)
-              out[off + j] = vaddvq_s32(acc[j]);
-      }
-    };
-    if (tasks == 1)
-        run(0);
-    else
-        dispatch_apply(tasks, DISPATCH_APPLY_AUTO, run);
-}
+#include "sme.c"
 
 // Single inference thread. All commands finish before the input buffers are reused.
 static id<MTLDevice> dev;

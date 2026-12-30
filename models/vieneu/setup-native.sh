@@ -2,8 +2,8 @@
 set -eu
 cd "$(dirname "$0")"
 export HF_HUB_OFFLINE=1
-if [ "$(uname -sm)" != "Darwin arm64" ]; then
-    echo "Apple Silicon required for native synthesis. Use ./speak-onnx instead." >&2
+if [ "$(sysctl -n hw.optional.arm.FEAT_SME2 2>/dev/null)" != 1 ]; then
+    echo "Native synthesis needs a Mac with an M4 chip or later." >&2
     exit 1
 fi
 if [ ! -f models/sea-g2p/Cargo.toml ]; then

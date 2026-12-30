@@ -1,5 +1,5 @@
 //! INT8 dynamic quantization, projections and dequantization.
-use super::{Weights, ensure, vn_prefill, vn_q8};
+use super::{Weights, ensure, vn_panels, vn_prefill, vn_rows};
 
 #[derive(Default)]
 pub struct Quant {
@@ -14,18 +14,40 @@ impl Quant {
         ensure(&mut self.ints, rows * mid * 2);
     }
 }
+/// Regroup row-major weights into panels of 64 outputs by four inputs.
+pub fn panels(w: &[i8], k: usize) -> Vec<i8> {
+    assert!(k.is_multiple_of(16) && w.len().is_multiple_of(64 * k));
+    let mut out = vec![0; w.len()];
+    for (panel, rows) in out.chunks_exact_mut(64 * k).zip(w.chunks_exact(64 * k)) {
+        for (j, row) in rows.chunks_exact(k).enumerate() {
+            for (i, inputs) in row.as_chunks::<4>().0.iter().enumerate() {
+                panel[i * 256 + j * 4..][..4].copy_from_slice(inputs);
+            }
+        }
+    }
+    out
+}
 pub struct Linear<'a> {
     per_row: bool,
     w: &'a [i8],
+    /// Only for the acoustic layer. It runs 16 times per frame from the cache,
+    /// where panels are twice as fast. The backbone is limited by memory
+    /// bandwidth instead and keeps using the mapped file.
+    packed: Option<Vec<i8>>,
     scale: &'a [f32],
     sum: &'a [i32],
 }
 impl<'a> Linear<'a> {
     pub fn new(blob: &'a Weights, key: &str) -> Self {
+        let w: &[i8] = blob.get(&format!("{key}.w"));
+        let scale = blob.f(&format!("{key}.scale"));
         Self {
             per_row: key.ends_with("out") || key.ends_with("down") || key == "a.qkv",
-            w: blob.get(&format!("{key}.w")),
-            scale: blob.f(&format!("{key}.scale")),
+            w,
+            packed: key
+                .starts_with("a.")
+                .then(|| panels(w, w.len() / scale.len())),
+            scale,
             sum: blob.get(&format!("{key}.sum")),
         }
     }
@@ -37,7 +59,7 @@ impl<'a> Linear<'a> {
         let k = self.w.len() / n;
         let m = x.len() / k;
         assert!(
-            k.is_multiple_of(32)
+            k.is_multiple_of(256)
                 && n.is_multiple_of(32)
                 && n * k == self.w.len()
                 && m * k == x.len()
@@ -65,26 +87,14 @@ impl<'a> Linear<'a> {
             factors.push((step, zp));
         }
         ints.resize(m * n, 0);
+        let (a, b, c) = (q.as_ptr(), self.w.as_ptr(), ints.as_mut_ptr());
+        let [m32, n32, k32] = [m, n, k].map(|v| v as i32);
         // SAFETY: contiguous m*k and n*k buffers, outputs m*n, all tile constraints checked above.
         unsafe {
-            if m < 16
-                || vn_prefill(
-                    q.as_ptr(),
-                    self.w.as_ptr(),
-                    ints.as_mut_ptr(),
-                    m as i32,
-                    n as i32,
-                    k as i32,
-                ) == 0
-            {
-                vn_q8(
-                    q.as_ptr(),
-                    self.w.as_ptr(),
-                    ints.as_mut_ptr(),
-                    m as i32,
-                    n as i32,
-                    k as i32,
-                );
+            if let Some(packed) = &self.packed {
+                vn_panels(a, packed.as_ptr(), c, m32, n32, k32);
+            } else if m < 16 || vn_prefill(a, b, c, m32, n32, k32) == 0 {
+                vn_rows(a, b, c, m32, n32, k32);
             }
         }
         y.resize(m * n, 0.);

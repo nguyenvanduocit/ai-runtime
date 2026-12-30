@@ -219,6 +219,11 @@ fn run() -> io::Result<()> {
         .unwrap()
         .to_owned();
     env::set_current_dir(root)?;
+    if !math::supported() {
+        return Err(io::Error::other(
+            "VieNeu needs a Mac with an M4 chip or later",
+        ));
+    }
     let mut args = env::args().skip(1);
     let mut text = None;
     let mut voice = String::from("Mai Anh");

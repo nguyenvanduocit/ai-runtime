@@ -28,6 +28,17 @@ impl Weights {
     pub fn f(&self, key: &str) -> &[f32] {
         self.get(key)
     }
+    /// Map the pages of the backbone weights. The single generator thread
+    /// would otherwise take these page faults during the first sentence.
+    pub fn touch(&self) {
+        for (key, &[p, n]) in &self.index {
+            if key.starts_with('b') && key.ends_with(".w") {
+                for page in self.map[p..p + n].chunks(16384) {
+                    std::hint::black_box(page[0]);
+                }
+            }
+        }
+    }
 }
 unsafe extern "C" {
     fn vn_mm(
@@ -44,8 +55,14 @@ unsafe extern "C" {
     );
     fn vn_init(src: *const i8) -> i32;
     fn vn_prefill(x: *const i8, w: *const i8, y: *mut i32, m: i32, n: i32, k: i32) -> i32;
-    fn vn_q8(x: *const i8, w: *const i8, y: *mut i32, m: i32, n: i32, k: i32);
+    fn vn_supported() -> i32;
+    fn vn_rows(x: *const i8, w: *const i8, y: *mut i32, m: i32, n: i32, k: i32);
+    fn vn_panels(x: *const i8, w: *const i8, y: *mut i32, m: i32, n: i32, k: i32);
     fn vvexpf(dst: *mut f32, src: *const f32, n: *const i32);
+}
+/// The projections need the matrix unit that arrived with the M4.
+pub fn supported() -> bool {
+    unsafe { vn_supported() != 0 }
 }
 pub fn metal() -> bool {
     let src = CString::new(include_str!("../metal/project.metal")).unwrap();
@@ -157,6 +174,8 @@ mod attention;
 #[path = "quantization.rs"]
 mod quantization;
 pub use attention::{Attention, Cache};
+#[cfg(test)]
+use quantization::panels;
 pub use quantization::{Linear, Quant};
 
 pub fn ensure<T>(v: &mut Vec<T>, size: usize) {
@@ -167,34 +186,91 @@ pub static DEVICE_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
 #[cfg(test)]
 mod tests {
     use super::*;
+    // Includes both INT8 extremes, so the largest sums are covered.
+    fn inputs(m: usize, n: usize, k: usize) -> (Vec<i8>, Vec<i8>, Vec<i32>) {
+        let mut x: Vec<i8> = (0..m * k).map(|i| (i * 19) as i8).collect();
+        let mut w: Vec<i8> = (0..n * k).map(|i| (i * 77 + i / k * 5 + 3) as i8).collect();
+        // The first dot hits 2^24 at 1024 terms. The second exercises
+        // an odd integer above that bound after partial sums are merged.
+        x[..k].fill(-128);
+        w[..2 * k].fill(-128);
+        if k > 1024 && m > 1 {
+            x[k..2 * k].fill(-128);
+            x[k + 1024] = 1;
+            w[k + 1024] = 1;
+        }
+        let y = x
+            .chunks_exact(k)
+            .flat_map(|a| {
+                w.chunks_exact(k)
+                    .map(|b| a.iter().zip(b).map(|(&a, &b)| a as i32 * b as i32).sum())
+            })
+            .collect();
+        (x, w, y)
+    }
     #[test]
-    fn metal_matches_neon() {
+    fn matrix_unit_matches_scalar() {
+        assert!(supported());
+        // Every projection shape in the model, with each number of rows it can get.
+        for (n, k) in [(1280, 768), (768, 768), (6144, 768), (768, 3072)] {
+            for m in [1, 3] {
+                let (x, w, expected) = inputs(m, n, k);
+                let mut got = vec![0; m * n];
+                unsafe {
+                    vn_rows(
+                        x.as_ptr(),
+                        w.as_ptr(),
+                        got.as_mut_ptr(),
+                        m as i32,
+                        n as i32,
+                        k as i32,
+                    )
+                };
+                assert!(got == expected, "rows m={m} n={n} k={k}");
+            }
+        }
+        for (n, k) in [(2304, 768), (768, 768), (4096, 768), (768, 2048), (64, 16)] {
+            for m in 1..=5 {
+                let (x, w, expected) = inputs(m, n, k);
+                let w = panels(&w, k);
+                let mut got = vec![0; m * n];
+                unsafe {
+                    vn_panels(
+                        x.as_ptr(),
+                        w.as_ptr(),
+                        got.as_mut_ptr(),
+                        m as i32,
+                        n as i32,
+                        k as i32,
+                    )
+                };
+                assert!(got == expected, "panels m={m} n={n} k={k}");
+            }
+        }
+    }
+    #[test]
+    fn metal_matches_scalar() {
         let _device = DEVICE_TEST.lock().unwrap();
         assert!(metal());
         for (m, n, k) in [(33, 128, 768), (16, 32, 3072), (63, 96, 2048), (16, 32, 32)] {
-            let mut x: Vec<i8> = (0..m * k).map(|i| (i * 19) as i8).collect();
-            let mut w: Vec<i8> = (0..n * k).map(|i| (i * 77 + 3) as i8).collect();
-            // The first dot hits 2^24 at 1024 terms. The second exercises
-            // an odd integer above that bound after partial sums are merged.
-            x[..k as usize].fill(-128);
-            w[..2 * k as usize].fill(-128);
-            if k > 1024 {
-                x[k as usize..2 * k as usize].fill(-128);
-                x[k as usize + 1024] = 1;
-                w[k as usize + 1024] = 1;
+            let (x, w, expected) = inputs(m, n, k);
+            let mut got = vec![0i32; m * n];
+            let ok = unsafe {
+                vn_prefill(
+                    x.as_ptr(),
+                    w.as_ptr(),
+                    got.as_mut_ptr(),
+                    m as i32,
+                    n as i32,
+                    k as i32,
+                )
+            };
+            if k % 64 != 0 {
+                assert_eq!(ok, 0);
+                assert!(got.iter().all(|&v| v == 0));
+                continue;
             }
-            let mut expected = vec![0i32; (m * n) as usize];
-            let mut got = expected.clone();
-            unsafe {
-                vn_q8(x.as_ptr(), w.as_ptr(), expected.as_mut_ptr(), m, n, k);
-                let ok = vn_prefill(x.as_ptr(), w.as_ptr(), got.as_mut_ptr(), m, n, k);
-                if k % 64 != 0 {
-                    assert_eq!(ok, 0);
-                    assert!(got.iter().all(|&v| v == 0));
-                    continue;
-                }
-                assert_eq!(ok, 1);
-            }
+            assert_eq!(ok, 1);
             assert!(got == expected);
         }
     }
