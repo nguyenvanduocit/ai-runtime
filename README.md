@@ -1,4 +1,4 @@
-![AI Runtime — Rust, Metal, NEON and CUDA. Waveform of the 2.88-second Hải Đăng sample.](docs/figures/runtime.svg)
+![AI Runtime — local speech and question answering in Rust: VieNeu TTS, TinyASR and Clef. Waveform of the 2.88-second Hải Đăng sample.](docs/figures/social-preview.png)
 
 # AI Runtime
 

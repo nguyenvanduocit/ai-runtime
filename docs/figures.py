@@ -22,12 +22,14 @@ def fmt(x, digits=0):
 
 
 class Chart:
-    def __init__(self, h, title, bg=WHITE):
+    mono = "Consolas, Menlo, monospace"
+
+    def __init__(self, h, title, bg=WHITE, w=1000, radius=16):
         self.svg = [
-            f'<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="{h}" viewBox="0 0 1000 {h}" role="img">',
+            f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" role="img">',
             f"<title>{escape(title)}</title>",
         ]
-        self.box(0, 0, 1000, h, bg, 16)
+        self.box(0, 0, w, h, bg, radius)
 
     def box(self, x, y, w, h, color, radius=0):
         self.svg.append(
@@ -35,7 +37,7 @@ class Chart:
         )
 
     def text(self, x, y, label, size=20, color=INK, weight=400, anchor="start", mono=False):
-        font = "Consolas, Menlo, monospace" if mono else "Arial, Helvetica, sans-serif"
+        font = self.mono if mono else "Arial, Helvetica, sans-serif"
         self.svg.append(
             f'<text x="{x:.1f}" y="{y}" font-family="{font}" font-size="{size}" font-weight="{weight}" text-anchor="{anchor}" fill="{color}">{escape(str(label))}</text>'
         )
@@ -49,27 +51,64 @@ class Chart:
         (DOC / "figures" / f"{name}.svg").write_text("\n".join(self.svg + ["</svg>", ""]), encoding="utf8")
 
 
+def sample():
+    """The TinyASR Hải Đăng recording as 16-bit mono samples, and its sample rate."""
+    with wave.open(str(ROOT / "models/tinyasr/examples/hai-dang.wav")) as w:
+        assert w.getsampwidth() == 2 and w.getnchannels() == 1
+        n = w.getnframes()
+        return struct.unpack(f"<{n}h", w.readframes(n)), w.getframerate()
+
+
+def waveform(c, values, x, y, count, pitch, width, amplitude):
+    n, peak = len(values), max(map(abs, values))
+    for i in range(count):
+        frame = values[n * i // count : n * (i + 1) // count]
+        high, low = max(0, max(frame)) * amplitude / peak, min(0, min(frame)) * amplitude / peak
+        c.box(x + i * pitch, y - high, width, max(2, high - low), MINT, 1)
+
+
 def header():
     c = Chart(238, "AI Runtime · waveform from the TinyASR Hải Đăng sample", NIGHT)
     c.text(40, 50, "RUST   /   METAL   /   NEON   /   CUDA", 16, MINT, 700, mono=True)
     c.text(36, 139, "AI Runtime", 76, WHITE, 700)
     c.text(40, 193, "VieNeu TTS    +    TinyASR    +    Clef", 22, "#c6d9e6")
-    with wave.open(str(ROOT / "models/tinyasr/examples/hai-dang.wav")) as w:
-        assert w.getsampwidth() == 2 and w.getnchannels() == 1
-        n = w.getnframes()
-        values = struct.unpack(f"<{n}h", w.readframes(n))
-        rate = w.getframerate()
+    values, rate = sample()
     for i in range(9):
         c.box(496 + 58 * i, 30, 1, 146, "#20394a")
     c.box(496, 103, 464, 1, "#3f5768")
-    peak = max(map(abs, values))
-    for i in range(116):
-        frame = values[n * i // 116 : n * (i + 1) // 116]
-        high, low = max(0, max(frame)) * 70 / peak, min(0, min(frame)) * 70 / peak
-        c.box(496 + i * 4, 103 - high, 2.6, max(2, high - low), MINT, 1)
+    waveform(c, values, 496, 103, 116, 4, 2.6, 70)
     c.text(496, 204, "HẢI ĐĂNG  /  PCM 48 kHz", 16, "#b4c9d9", mono=True)
-    c.text(960, 204, fmt(n / rate, 2) + " s", 16, MINT, 700, "end", True)
+    c.text(960, 204, fmt(len(values) / rate, 2) + " s", 16, MINT, 700, "end", True)
     c.save("runtime")
+
+
+def social():
+    """GitHub social preview, 2:1. Square corners keep the PNG opaque."""
+    c = Chart(640, "AI Runtime · local speech and question answering in Rust", NIGHT, 1280, 0)
+    # CoreSVG, which renders the PNG, reads Menlo only when it is listed first.
+    c.mono = "Menlo, Consolas, monospace"
+    c.text(84, 112, "RUST   /   METAL   /   NEON   /   CUDA", 26, MINT, 700, mono=True)
+    c.text(82, 264, "AI Runtime", 148, WHITE, 700)
+    c.text(82, 342, "Local speech and question answering in Rust", 46, "#c6d9e6")
+    c.box(80, 449, 1120, 2, "#3f5768")
+    waveform(c, sample()[0], 80, 450, 140, 8, 5, 68)
+    c.text(82, 556, "VieNeu TTS    +    TinyASR    +    Clef", 34, WHITE, 700)
+    c.save("social-preview")
+
+
+def thumbnail():
+    """Square mark: one syllable of the same recording as seven bars that survive 64 px."""
+    c = Chart(1024, "AI Runtime", NIGHT, 1024, 0)
+    values = sample()[0]
+    n = len(values)
+    burst = values[n * 93 // 140 : n * 100 // 140]
+    levels = [
+        max(map(abs, burst[len(burst) * i // 7 : len(burst) * (i + 1) // 7])) for i in range(7)
+    ]
+    for i, level in enumerate(levels):
+        h = max(144, 704 * level / max(levels))
+        c.box(128 + i * 116, 512 - h / 2, 72, h, MINT, 36)
+    c.save("thumbnail")
 
 
 def synthesis():
@@ -231,6 +270,8 @@ def latency():
 
 if __name__ == "__main__":
     header()
+    social()
+    thumbnail()
     synthesis()
     pipeline()
     recognition()
