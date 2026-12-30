@@ -5,6 +5,7 @@ import os
 import platform
 import shutil
 from pathlib import Path
+from subprocess import run
 
 ROOT = Path(__file__).resolve().parents[1]
 MODELS = ROOT / "models"
@@ -68,6 +69,12 @@ def inventory(name):
 
 def doctor():
     print(platform.platform(), platform.machine())
+    if APPLE:
+        # SME2 arrived with the M4. The engines refuse to start without it.
+        sme = run(
+            ["sysctl", "-n", "hw.optional.arm.FEAT_SME2"], capture_output=True, text=True
+        ).stdout.strip()
+        print("M4 or later" if sme == "1" else "Unsupported Mac. The engines need an M4 or later")
     for tool in ("cargo", "rustc", "just", "uv", "curl", "hf", "xcrun" if APPLE else "nvcc"):
         print(f"{tool:10} {shutil.which(tool) or 'not found'}")
     print(

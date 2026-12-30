@@ -4,7 +4,7 @@ version = "0.2.0"
 edition = "2024"
 rust-version = "1.87"
 license = "MIT"
-description = "Personal Clef decision engine for Apple Silicon and NVIDIA CUDA"
+description = "Personal Clef decision engine for Apple M4 and later and NVIDIA CUDA"
 publish = false
 
 [dependencies]

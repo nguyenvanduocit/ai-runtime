@@ -5,7 +5,7 @@ fn main() {
     match std::env::var("TARGET").unwrap().as_str() {
         "x86_64-pc-windows-msvc" => return cuda(),
         "aarch64-apple-darwin" => (),
-        _ => panic!("Clef needs Apple Silicon or Windows x64 with NVIDIA CUDA"),
+        _ => panic!("Clef needs a Mac with an M4 chip or later, or Windows x64 with NVIDIA CUDA"),
     }
     let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
     let mut ar = Command::new("ar");
