@@ -1,0 +1,6 @@
+*.wav binary
+*.csv text eol=lf
+*.sh text eol=lf
+*.cmd text eol=crlf
+# A unified diff uses one literal space for an empty context line.
+*.patch text eol=lf whitespace=-blank-at-eol

@@ -1,0 +1,163 @@
+use memmap2::Mmap;
+use std::{collections::HashMap, ffi::CString, fs::File};
+pub struct Weights {
+    map: Mmap,
+    index: HashMap<String, [usize; 2]>,
+}
+impl Weights {
+    pub fn open() -> Self {
+        let file = File::open("models/native.bin").expect("Run ./setup-native.sh first");
+        // SAFETY: pack.py replaces the complete file atomically. Never edit the mapped inode.
+        let map = unsafe { Mmap::map(&file).unwrap() };
+        let n = u32::from_le_bytes(map[..4].try_into().unwrap()) as usize;
+        let index = serde_json::from_slice(&map[4..4 + n]).unwrap();
+        Self { map, index }
+    }
+    pub fn get<T: bytemuck::Pod>(&self, key: &str) -> &[T] {
+        let [p, n] = self.index[key];
+        bytemuck::cast_slice(&self.map[p..p + n])
+    }
+    pub fn f(&self, key: &str) -> &[f32] {
+        self.get(key)
+    }
+}
+unsafe extern "C" {
+    fn vn_mm(
+        x: *const f32,
+        w: *const f32,
+        y: *mut f32,
+        m: i32,
+        n: i32,
+        k: i32,
+        ldx: i32,
+        ldw: i32,
+        ldy: i32,
+        trans: i32,
+    );
+    fn vn_init(src: *const i8) -> i32;
+    fn vn_prefill(x: *const i8, w: *const i8, y: *mut i32, m: i32, n: i32, k: i32) -> i32;
+    fn vn_q8(x: *const i8, w: *const i8, y: *mut i32, m: i32, n: i32, k: i32);
+    fn vvexpf(dst: *mut f32, src: *const f32, n: *const i32);
+}
+pub fn metal() -> bool {
+    let src = CString::new(include_str!("../../../kernels/matmul/vieneu.metal")).unwrap();
+    unsafe { vn_init(src.as_ptr()) != 0 }
+}
+fn mm_into(
+    x: &[f32],
+    w: &[f32],
+    y: &mut [f32],
+    [m, n, k]: [usize; 3],
+    [a, b, c]: [usize; 3],
+    tr: bool,
+) {
+    let (r, s) = if tr { (n, k) } else { (k, n) };
+    assert!(
+        m > 0
+            && k > 0
+            && n > 0
+            && x.len() >= (m - 1) * a + k
+            && w.len() >= (r - 1) * b + s
+            && y.len() >= (m - 1) * c + n
+    );
+    // SAFETY: the shapes and last addressed elements are checked above.
+    unsafe {
+        vn_mm(
+            x.as_ptr(),
+            w.as_ptr(),
+            y.as_mut_ptr(),
+            m as i32,
+            n as i32,
+            k as i32,
+            a as i32,
+            b as i32,
+            c as i32,
+            tr as i32,
+        )
+    }
+}
+pub fn mm(x: &[f32], w: &[f32], k: usize, y: &mut Vec<f32>) {
+    let (m, n) = (x.len() / k, w.len() / k);
+    assert_eq!((m * k, n * k), (x.len(), w.len()));
+    y.resize(m * n, 0.);
+    mm_into(x, w, y, [m, n, k], [k, n, n], false);
+}
+pub fn norm(x: &mut [f32], w: &[f32], bias: Option<&[f32]>) {
+    let n = w.len() as f32;
+    for r in x.chunks_exact_mut(w.len()) {
+        let mean = if bias.is_some() {
+            r.iter().sum::<f32>() / n
+        } else {
+            0.
+        };
+        let var = r.iter().map(|v| (v - mean) * (v - mean)).sum::<f32>() / n;
+        let inv = 1. / (var + if bias.is_some() { 1e-5 } else { 1e-6 }).sqrt();
+        for (v, scale) in r.iter_mut().zip(w) {
+            *v = (*v - mean) * inv * scale;
+        }
+        if let Some(b) = bias {
+            add(r, b)
+        }
+    }
+}
+pub fn add(x: &mut [f32], b: &[f32]) {
+    assert_eq!(x.len(), b.len());
+    for (v, s) in x.iter_mut().zip(b) {
+        *v += s
+    }
+}
+pub fn rotate(x: &mut [f32], start: usize, width: usize, paired: bool) {
+    for (r, row) in x.chunks_exact_mut(width).enumerate() {
+        let mut table = [(0., 0.); 32];
+        for (i, t) in table.iter_mut().enumerate() {
+            let freq = 10000f32.powf(-(i as f32) / 32.);
+            *t = ((start + r) as f32 * freq).sin_cos();
+        }
+        for h in row.as_chunks_mut::<64>().0 {
+            for (i, &(s, c)) in table.iter().enumerate() {
+                let (a, b) = if paired {
+                    (2 * i, 2 * i + 1)
+                } else {
+                    (i, i + 32)
+                };
+                (h[a], h[b]) = (h[a] * c - h[b] * s, h[a] * s + h[b] * c);
+            }
+        }
+    }
+}
+
+#[path = "../../../kernels/attention/vieneu.rs"]
+mod attention;
+#[path = "../../../kernels/quantization/vieneu.rs"]
+mod quantization;
+pub use attention::{Attention, Cache};
+pub use quantization::{Linear, Quant};
+
+pub fn ensure<T>(v: &mut Vec<T>, size: usize) {
+    v.reserve_exact(size.saturating_sub(v.len()));
+}
+#[cfg(test)]
+pub static DEVICE_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn metal_matches_neon() {
+        let _device = DEVICE_TEST.lock().unwrap();
+        assert!(metal());
+        for (m, n, k) in [(33, 128, 768), (16, 32, 3072), (63, 96, 2048)] {
+            let x: Vec<i8> = (0..m * k).map(|i| (i * 19) as i8).collect();
+            let w: Vec<i8> = (0..n * k).map(|i| (i * 77 + 3) as i8).collect();
+            let mut expected = vec![0i32; (m * n) as usize];
+            let mut got = expected.clone();
+            unsafe {
+                vn_q8(x.as_ptr(), w.as_ptr(), expected.as_mut_ptr(), m, n, k);
+                assert_eq!(
+                    vn_prefill(x.as_ptr(), w.as_ptr(), got.as_mut_ptr(), m, n, k),
+                    1
+                );
+            }
+            assert!(got == expected);
+        }
+    }
+}

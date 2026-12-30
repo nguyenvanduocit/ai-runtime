@@ -1,0 +1,227 @@
+//! NVIDIA CUDA Rust owns the context, stream, buffers and PTX module. All work for
+//! an engine is ordered on device 0's default stream, including cuBLAS calls.
+use cuda_core::{CudaContext, CudaFunction, CudaModule, CudaStream, DeviceBuffer, memory};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, hash_map::Entry},
+    ffi::c_void,
+    ptr,
+    sync::Arc,
+};
+
+// cudaDataType_t tags used by cublasGemmEx.
+#[repr(i32)]
+#[derive(Clone, Copy)]
+pub(crate) enum MatrixType {
+    F32 = 0,
+    F16 = 2,
+}
+
+pub(crate) type Snapshot = Vec<Packed>;
+pub(crate) struct Packed(DeviceBuffer<u8>);
+pub(crate) struct Projection {
+    pub cols: usize,
+    pub rows: usize,
+    pub ptr: u64,
+}
+
+impl Projection {
+    pub fn new(cols: usize, rows: usize, data: &Packed) -> Self {
+        Self { cols, rows, ptr: data.ptr() }
+    }
+}
+
+pub(crate) fn err(e: cuda_core::DriverError) -> String {
+    format!("CUDA: {e:?}")
+}
+
+impl Packed {
+    pub fn ptr(&self) -> u64 {
+        self.0.cu_deviceptr()
+    }
+    pub fn bytes(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn write(&self, offset: usize, bytes: &[u8]) -> Result<(), String> {
+        assert!(offset <= self.bytes() && bytes.len() <= self.bytes() - offset);
+        // SAFETY: bounded device range and synchronous copy on the engine thread.
+        unsafe { memory::memcpy_htod_sync(self.ptr() + offset as u64, bytes.as_ptr(), bytes.len()) }.map_err(err)
+    }
+
+    pub fn copy(&self, offset: usize, src: &Self, start: usize, len: usize) -> Result<(), String> {
+        assert!(offset <= self.bytes() && len <= self.bytes() - offset);
+        assert!(start <= src.bytes() && len <= src.bytes() - start);
+        // SAFETY: both allocations and their frees are ordered on the same stream.
+        unsafe { memory::memcpy_dtod_async(self.ptr() + offset as u64, src.ptr() + start as u64, len, ptr::null_mut()) }
+            .map_err(err)
+    }
+
+    pub fn read(&self, offset: usize, dest: &mut [f32]) -> Result<(), String> {
+        let len = size_of_val(dest);
+        assert!(offset <= self.bytes() && len <= self.bytes() - offset);
+        // SAFETY: synchronous download to a live contiguous destination.
+        unsafe {
+            cuda_core::IntoResult::result(cuda_core::sys::cuMemcpyDtoH_v2(
+                dest.as_mut_ptr().cast(),
+                self.ptr() + offset as u64,
+                len,
+            ))
+        }
+        .map_err(err)
+    }
+}
+
+unsafe extern "C" {
+    fn cublasCreate_v2(handle: *mut *mut c_void) -> i32;
+    fn cublasDestroy_v2(handle: *mut c_void) -> i32;
+    fn cublasGemmEx(
+        handle: *mut c_void,
+        ta: i32,
+        tb: i32,
+        m: i32,
+        n: i32,
+        k: i32,
+        alpha: *const f32,
+        a: u64,
+        at: i32,
+        lda: i32,
+        b: u64,
+        bt: i32,
+        ldb: i32,
+        beta: *const f32,
+        c: u64,
+        ct: i32,
+        ldc: i32,
+        compute: i32,
+        algo: i32,
+    ) -> i32;
+}
+
+pub(crate) struct Device {
+    pub stream: Arc<CudaStream>,
+    module: Arc<CudaModule>,
+    kernels: RefCell<HashMap<&'static str, CudaFunction>>,
+    blas: *mut c_void,
+}
+
+impl Drop for Device {
+    fn drop(&mut self) {
+        // SAFETY: each successful create is paired with one destroy.
+        unsafe {
+            cublasDestroy_v2(self.blas);
+        }
+    }
+}
+
+impl Device {
+    pub fn new() -> Result<Self, String> {
+        let ctx = CudaContext::new(0).map_err(err)?;
+        let stream = ctx.default_stream();
+        let module = ctx.load_module_from_ptx_src(include_str!(concat!(env!("OUT_DIR"), "/clef.ptx"))).map_err(err)?;
+        let mut blas = ptr::null_mut();
+        // SAFETY: context 0 is current, output pointer is writable.
+        let status = unsafe { cublasCreate_v2(&mut blas) };
+        if status != 0 {
+            return Err(format!("cublasCreate: {status}"));
+        }
+        Ok(Self { stream, module, blas, kernels: RefCell::default() })
+    }
+
+    /// The caller must initialize every region on this stream before reading it.
+    pub unsafe fn scratch(&self, bytes: usize) -> Result<Packed, String> {
+        unsafe { DeviceBuffer::<u8>::uninitialized_async(&self.stream, bytes) }.map(Packed).map_err(err)
+    }
+
+    pub fn alloc(&self, bytes: usize) -> Result<Packed, String> {
+        // SAFETY: zeroed on the allocation stream before returning.
+        let mut b = unsafe { self.scratch(bytes)? };
+        b.0.zero_async(&self.stream).map_err(err)?;
+        Ok(b)
+    }
+
+    pub fn pack_plain(&self, data: &[u8]) -> Result<Packed, String> {
+        // SAFETY: the entire allocation is written before it can be read.
+        let b = unsafe { self.scratch(data.len())? };
+        b.write(0, data)?;
+        Ok(b)
+    }
+
+    pub fn pack_4bit(&self, w: &[u8], scales: &[u8], biases: &[u8]) -> Result<Packed, String> {
+        if w.len() != 16 * scales.len() || scales.len() != biases.len() {
+            return Err("bad MLX group size".into());
+        }
+        // SAFETY: the following three writes cover the entire allocation.
+        let b = unsafe { self.scratch(w.len() + 2 * scales.len())? };
+        b.write(0, w)?;
+        b.write(w.len(), scales)?;
+        b.write(w.len() + scales.len(), biases)?;
+        Ok(b)
+    }
+
+    /// Callers supply the exact argument types and allocation sizes in gpu-core/cuda.
+    pub unsafe fn launch(
+        &self,
+        name: &'static str,
+        grid: (u32, u32),
+        threads: u32,
+        args: &mut [*mut c_void],
+    ) -> Result<(), String> {
+        let mut cache = self.kernels.borrow_mut();
+        let function = match cache.entry(name) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => entry.insert(self.module.load_function(name).map_err(err)?),
+        };
+        unsafe {
+            cuda_core::launch_kernel_on_stream(function, (grid.0, grid.1, 1), (threads, 1, 1), 0, &self.stream, args)
+        }
+        .map_err(|e| format!("{name}: {e:?}"))
+    }
+
+    /// Row-major Y = X W^T with FP32 accumulation and output.
+    pub unsafe fn project(
+        &self,
+        x: u64,
+        w: u64,
+        y: u64,
+        (m, n, k): (u32, u32, u32),
+        dtype: MatrixType,
+    ) -> Result<(), String> {
+        let input = dtype as i32;
+        const COMPUTE_32F: i32 = 68;
+        let (m, n, k) = (m as i32, n as i32, k as i32);
+        // cuBLAS sees the transposed row-major output, with W as the left operand.
+        let status = unsafe {
+            cublasGemmEx(
+                self.blas,
+                1,
+                0,
+                n,
+                m,
+                k,
+                &1.,
+                w,
+                input,
+                k,
+                x,
+                input,
+                k,
+                &0.,
+                y,
+                MatrixType::F32 as i32,
+                n,
+                COMPUTE_32F,
+                -1,
+            )
+        };
+        if status == 0 { Ok(()) } else { Err(format!("cublasGemmEx {m}x{k}x{n}: {status}")) }
+    }
+}
+
+// CUDA copies argument values during launch. Borrow temporaries through the call.
+macro_rules! launch {
+    ($dev:expr, $name:expr, $grid:expr, $threads:expr, $($arg:expr),+ $(,)?) => {
+        $dev.launch($name,$grid,$threads,&mut [$(std::ptr::from_ref(&$arg).cast_mut().cast()),+])
+    };
+}
+pub(crate) use launch;

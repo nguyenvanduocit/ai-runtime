@@ -1,0 +1,77 @@
+[
+  {
+    "sha256": "d573a27d16d6c8149ee8deb2cdb4c3e310ada6ef74d6c77fde3726b12bc5252b",
+    "ready_ms": 869.69,
+    "initial": {
+      "text": "medium",
+      "first_ms": 99.73,
+      "block_ms": 160.0,
+      "total_ms": 407.339,
+      "audio_s": 5.12,
+      "x": 12.5694,
+      "pcm_hash": "c45ff1f4ef913895f5566e4df6cce4fb02b1cfed272e8357b3e30bb4b2722eb9"
+    },
+    "launch_first_ms": 969.42,
+    "peak_rss_mib": 280.47
+  },
+  {
+    "sha256": "d573a27d16d6c8149ee8deb2cdb4c3e310ada6ef74d6c77fde3726b12bc5252b",
+    "ready_ms": 323.6,
+    "initial": {
+      "text": "medium",
+      "first_ms": 126.864,
+      "block_ms": 160.0,
+      "total_ms": 634.257,
+      "audio_s": 5.12,
+      "x": 8.0724,
+      "pcm_hash": "c45ff1f4ef913895f5566e4df6cce4fb02b1cfed272e8357b3e30bb4b2722eb9"
+    },
+    "launch_first_ms": 450.46,
+    "peak_rss_mib": 280.8
+  },
+  {
+    "sha256": "d573a27d16d6c8149ee8deb2cdb4c3e310ada6ef74d6c77fde3726b12bc5252b",
+    "ready_ms": 314.24,
+    "initial": {
+      "text": "medium",
+      "first_ms": 111.26,
+      "block_ms": 160.0,
+      "total_ms": 619.672,
+      "audio_s": 5.12,
+      "x": 8.2624,
+      "pcm_hash": "c45ff1f4ef913895f5566e4df6cce4fb02b1cfed272e8357b3e30bb4b2722eb9"
+    },
+    "launch_first_ms": 425.5,
+    "peak_rss_mib": 281.2
+  },
+  {
+    "sha256": "d573a27d16d6c8149ee8deb2cdb4c3e310ada6ef74d6c77fde3726b12bc5252b",
+    "ready_ms": 296.06,
+    "initial": {
+      "text": "medium",
+      "first_ms": 112.848,
+      "block_ms": 160.0,
+      "total_ms": 618.475,
+      "audio_s": 5.12,
+      "x": 8.2784,
+      "pcm_hash": "c45ff1f4ef913895f5566e4df6cce4fb02b1cfed272e8357b3e30bb4b2722eb9"
+    },
+    "launch_first_ms": 408.91,
+    "peak_rss_mib": 280.94
+  },
+  {
+    "sha256": "d573a27d16d6c8149ee8deb2cdb4c3e310ada6ef74d6c77fde3726b12bc5252b",
+    "ready_ms": 297.44,
+    "initial": {
+      "text": "medium",
+      "first_ms": 120.427,
+      "block_ms": 160.0,
+      "total_ms": 628.966,
+      "audio_s": 5.12,
+      "x": 8.1403,
+      "pcm_hash": "c45ff1f4ef913895f5566e4df6cce4fb02b1cfed272e8357b3e30bb4b2722eb9"
+    },
+    "launch_first_ms": 417.87,
+    "peak_rss_mib": 280.88
+  }
+]

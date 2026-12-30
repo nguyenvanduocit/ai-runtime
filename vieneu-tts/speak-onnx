@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+base=$(cd "$(dirname "$0")" && pwd)
+export HF_HUB_OFFLINE=1
+exec "$base/.venv/bin/python" "$base/speak.py" "$@"

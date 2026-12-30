@@ -1,0 +1,90 @@
+{
+  "voice": "Hải Đăng",
+  "seed": 42,
+  "rounds": 5,
+  "macos": "26.5.2",
+  "inputs": {
+    "short": "Chào bạn, hôm nay bạn thế nào?",
+    "medium": "Xin chào, mình là Hải Đăng. Bạn đang nghe bản thử nghiệm mới, được tạo trực tiếp trên máy Mac mini.",
+    "long": "Sáng nay, khi thành phố còn chưa thức giấc, tôi đi bộ dọc theo bờ sông. Gió thổi nhẹ qua những hàng cây, mang theo mùi cà phê mới pha từ một quán nhỏ nằm ngay bên kia đường.",
+    "warm": "Hẹn gặp bạn vào một ngày đẹp trời."
+  },
+  "workers": {
+    "current": {
+      "sha256": "d573a27d16d6c8149ee8deb2cdb4c3e310ada6ef74d6c77fde3726b12bc5252b",
+      "ready_ms": 351.12,
+      "initial": {
+        "text": "medium",
+        "first_ms": 103.736,
+        "block_ms": 160.0,
+        "total_ms": 382.546,
+        "audio_s": 5.12,
+        "x": 13.384,
+        "pcm_hash": "c45ff1f4ef913895f5566e4df6cce4fb02b1cfed272e8357b3e30bb4b2722eb9"
+      },
+      "launch_first_ms": 454.86,
+      "peak_rss_mib": 305.94
+    },
+    "previous": {
+      "sha256": "fa30dbe97e2692e84b7cc67901144b18e89c1e693013bda94ef09f7f844a0ca1",
+      "ready_ms": 388.96,
+      "initial": {
+        "text": "medium",
+        "first_ms": 107.695,
+        "block_ms": 160.0,
+        "total_ms": 481.453,
+        "audio_s": 5.12,
+        "x": 10.6345,
+        "pcm_hash": "c45ff1f4ef913895f5566e4df6cce4fb02b1cfed272e8357b3e30bb4b2722eb9"
+      },
+      "launch_first_ms": 496.65,
+      "peak_rss_mib": 324.83
+    },
+    "no_ane": {
+      "sha256": "d573a27d16d6c8149ee8deb2cdb4c3e310ada6ef74d6c77fde3726b12bc5252b",
+      "ready_ms": 357.45,
+      "initial": {
+        "text": "medium",
+        "first_ms": 101.206,
+        "block_ms": 160.0,
+        "total_ms": 381.083,
+        "audio_s": 5.12,
+        "x": 13.4354,
+        "pcm_hash": "72508d9b8d58a77b7a5b80df6198cd044d40e889dc6aa8a5312ca795859771d0"
+      },
+      "launch_first_ms": 458.66,
+      "peak_rss_mib": 299.08
+    },
+    "onnx": {
+      "sha256": "0a239e0b45bffd62d18df9925960696a0b077afe5d2982f533bad1e38b8e9438",
+      "ready_ms": 485.31,
+      "initial": {
+        "text": "medium",
+        "first_ms": 127.24,
+        "block_ms": 320.0,
+        "total_ms": 655.516,
+        "audio_s": 4.96,
+        "x": 7.5666,
+        "pcm_hash": "c4fd154d6a01acb6c7ca027421411f9648ec27bfa72a29f76b91ed098d1f138c"
+      },
+      "launch_first_ms": 612.55,
+      "peak_rss_mib": 896.33
+    },
+    "onnx_turbo": {
+      "sha256": "0a239e0b45bffd62d18df9925960696a0b077afe5d2982f533bad1e38b8e9438",
+      "ready_ms": 492.09,
+      "initial": {
+        "text": "medium",
+        "first_ms": 118.211,
+        "block_ms": 320.0,
+        "total_ms": 596.688,
+        "audio_s": 4.96,
+        "x": 8.3126,
+        "pcm_hash": "c4fd154d6a01acb6c7ca027421411f9648ec27bfa72a29f76b91ed098d1f138c"
+      },
+      "launch_first_ms": 610.3,
+      "peak_rss_mib": 913.11
+    }
+  },
+  "interleaved": true
+}

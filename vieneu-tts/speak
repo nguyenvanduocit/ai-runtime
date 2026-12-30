@@ -1,0 +1,18 @@
+#!/bin/sh
+set -eu
+base=$(cd "$(dirname "$0")" && pwd)
+if [ -f "$base/.cove-hosts" ]; then
+    read -r source_host air_host < "$base/.cove-hosts" || true
+    export VIENEU_SOURCE_HOST="${VIENEU_SOURCE_HOST:-${source_host:-}}"
+    export VIENEU_AIR_HOST="${VIENEU_AIR_HOST:-${air_host:-}}"
+fi
+for arg in "$@"; do
+    case "$arg" in
+        --reference|--portable) exec "$base/speak-onnx" "$@" ;;
+    esac
+done
+native="$base/native/target/release/vieneu-native"
+if [ ! -x "$native" ] || [ ! -f "$base/models/native.bin" ]; then
+    exec "$base/speak-onnx" "$@"
+fi
+exec "$native" "$@"

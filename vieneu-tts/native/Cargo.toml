@@ -1,0 +1,13 @@
+[package]
+name = "vieneu-native"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+sea-g2p-rs = {path="../models/sea-g2p",default-features=false}
+memmap2="0.9"
+serde_json="1"
+tokenizers={version="=0.23.2",default-features=false,features=["fancy-regex"]}
+vieneu-sampler={path=".."}
+bytemuck="1"
