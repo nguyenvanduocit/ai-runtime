@@ -1,14 +1,14 @@
 use super::*;
-use crate::gpu::{Device, MatrixType, Projection, launch};
+use crate::gpu::{Device, Hidden, MatrixType, Projection, launch};
 use cuda_core::bytemuck::cast_slice;
-use std::ops::Range;
+use std::{ops::Range, sync::Arc};
 
 // At most two 64-token tiles re-decode a group. For longer sequences
 // unpack once and let cuBLAS reuse the expanded weights across all tokens.
 const FUSED_LIMIT: usize = 128;
 const NARROW_WEIGHTS: usize = 32 * 4096;
 const MAX_WEIGHTS: usize = 12288 * 4096;
-/// Tokens of one pass. Its chunks share the unpacked weights, and each token takes 160 KB of
+/// Tokens of one pass. Its chunks share the unpacked weights, and each token takes 144 KB of
 /// working memory.
 const PASS: usize = 2 * CHUNK;
 /// The linear attention state: the memory, then the last three rows of the convolution.
@@ -131,10 +131,12 @@ impl Qwen35 {
         mm: Option<&PromptMultimodal>,
         cuts: &[usize],
         snapshots: &mut Vec<Qwen35PromptSnap>,
-    ) -> Result<Vec<f32>, String> {
+    ) -> Result<Hidden, String> {
+        let gpu = c.gpu()?;
         let hidden = self.shape.hidden as usize;
         let end_pos = start_pos + tokens.len();
-        let mut rows = vec![0.0; tokens.len() * hidden];
+        // SAFETY: each pass writes the embeddings of its rows, then turns them into the states.
+        let rows = unsafe { gpu.scratch(tokens.len() * hidden * 4)? };
         let mut x = Vec::new();
         for pass in passes(&pieces(start_pos..end_pos, cuts)) {
             let (start, end) = (pass[0].start, pass[pass.len() - 1].end);
@@ -156,8 +158,10 @@ impl Qwen35 {
                 .map(|p| p.end)
                 .filter(|end| cuts.contains(end))
                 .collect();
-            let out = &mut rows[(start - start_pos) * hidden..(end - start_pos) * hidden];
-            let copies = self.forward_cuda(c, pass, end_pos, &places, &x, mrope.as_deref(), out)?;
+            let offset = (start - start_pos) * hidden * 4;
+            rows.write(offset, cast_slice(&x))?;
+            let x = rows.ptr() + offset as u64;
+            let copies = self.forward_cuda(c, pass, end_pos, &places, x, mrope.as_deref())?;
             for (pos, states) in places.into_iter().zip(copies) {
                 // A place without memory for its copy is not kept.
                 snapshots.extend(states.map(|states| Qwen35PromptSnap {
@@ -170,12 +174,16 @@ impl Qwen35 {
         if let Some(m) = mm {
             self.rope_delta = m.rope_delta_at(end_pos);
         }
-        Ok(rows)
+        if !gpu.all_finite(&rows, tokens.len() * hidden)? {
+            return Err("non-finite CUDA hidden states".into());
+        }
+        Ok(Hidden(Arc::new(rows)))
     }
 
-    /// Read the tokens at `pieces`, with embeddings `x`, in one pass through the layers. Returns
-    /// the recurrent states after each of the positions `cuts`, which are ends of pieces. The
-    /// attention caches get room for the tokens before `limit`, where the last pass will end.
+    /// Read the tokens at `pieces` in one pass through the layers, which turns their embeddings at
+    /// the address `x` into their final states. Returns the recurrent states after each of the
+    /// positions `cuts`, which are ends of pieces. The attention caches get room for the tokens
+    /// before `limit`, where the last pass will end.
     #[allow(clippy::too_many_arguments)]
     fn forward_cuda(
         &mut self,
@@ -183,9 +191,8 @@ impl Qwen35 {
         pieces: &[Range<usize>],
         limit: usize,
         cuts: &[usize],
-        x: &[f32],
+        x: u64,
         positions: Option<&[u32]>,
-        out: &mut [f32],
     ) -> Result<Vec<Option<Snapshot>>, String> {
         let gpu = c.gpu()?;
         let s = self.shape;
@@ -227,7 +234,6 @@ impl Qwen35 {
             .map(|p| gpu.pack_plain(cast_slice(p)))
             .transpose()?;
         let pos = positions.as_ref().map_or(0, Packed::ptr);
-        let x = gpu.pack_plain(cast_slice(x))?;
         // SAFETY: each scratch range is produced by a full matrix operation or
         // elementwise kernel before its first use. Recurrent states are separate.
         let alloc = |cols| unsafe { gpu.scratch(count * cols * 4) };
@@ -299,7 +305,7 @@ impl Qwen35 {
                     "rms",
                     (m, 1),
                     32,
-                    x.ptr(),
+                    x,
                     residual,
                     aux(l.input_norm_off),
                     input.ptr(),
@@ -375,7 +381,7 @@ impl Qwen35 {
                     "rms",
                     (m, 1),
                     32,
-                    x.ptr(),
+                    x,
                     residual,
                     aux(l.post_norm_off),
                     input.ptr(),
@@ -402,16 +408,12 @@ impl Qwen35 {
                 "rms",
                 (m, 1),
                 32,
-                x.ptr(),
+                x,
                 residual,
                 self.final_norm.ptr(),
                 0u64,
                 s.eps
             )?;
-        }
-        x.read(0, out)?;
-        if !crate::all_finite(out) {
-            return Err("non-finite CUDA hidden states".into());
         }
         Ok(copies)
     }
@@ -711,7 +713,7 @@ mod tests {
                     &mut self.snapshots,
                 )
                 .unwrap();
-            self.rows.extend(bits(&rows));
+            self.rows.extend(contents(&rows.0, rows.0.bytes()));
         }
 
         /// The memory of every layer after `end` tokens.
@@ -823,8 +825,11 @@ mod tests {
         c.gpu().unwrap().launches.borrow_mut().clear();
         reading.read(600..1700, None, &[]);
         assert_eq!(room(&reading).0, 2048);
-        // Eight buffers for each pass and one cache.
-        assert_eq!(c.gpu().unwrap().launches.borrow()["scratch"], 2 * 8 + 1);
+        // The states, seven buffers for each pass, the cache and the result of the check.
+        assert_eq!(
+            c.gpu().unwrap().launches.borrow()["scratch"],
+            1 + 2 * 7 + 1 + 1
+        );
         same(&reading.states(600)[1], &before, "grown cache");
         let kept = room(&reading);
         reading.read(1700..1800, None, &[]);
@@ -847,5 +852,29 @@ mod tests {
         // Two recurrent layers of 8 matrices and an attention layer of 7.
         assert_eq!(count(&mut reading, 1..400, &[200]), (23, 1));
         assert_eq!(count(&mut reading, 400..1400, &[]), (23, 1));
+    }
+
+    #[test]
+    fn the_head_reads_the_states_in_place() {
+        let c = small_model();
+        let mut model = Qwen35::new(&c).unwrap();
+        let mut read = |start| {
+            let tokens = [1, 2, 3];
+            model.hidden_states(&c, &tokens, start, None, &[], &mut Vec::new())
+        };
+        let hidden = read(0).unwrap();
+        let view = crate::clef_gpu::Tensor::of_states(&hidden, 4096);
+        assert_eq!((view.rows, view.cols, hidden.len()), (3, 4096, 3 * 4096));
+        same(
+            &bits(&view.read().unwrap()),
+            &contents(&hidden.0, 3 * 4096 * 4),
+            "view",
+        );
+        // A state that went bad is reported and not handed to the head.
+        let state = model.layers[0].state.as_ref().unwrap();
+        state.write(0, &f32::NAN.to_le_bytes()).unwrap();
+        let tokens = [4];
+        let failed = model.hidden_states(&c, &tokens, 3, None, &[], &mut Vec::new());
+        assert!(failed.err().unwrap().contains("non-finite"));
     }
 }

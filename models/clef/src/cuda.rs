@@ -11,6 +11,14 @@ use std::{
     sync::Arc,
 };
 
+// CUDA copies argument values during launch. Borrow temporaries through the call.
+macro_rules! launch {
+    ($dev:expr, $name:expr, $grid:expr, $threads:expr, $($arg:expr),+ $(,)?) => {
+        $dev.launch($name,$grid,$threads,&mut [$(std::ptr::from_ref(&$arg).cast_mut().cast()),+])
+    };
+}
+pub(crate) use launch;
+
 // cudaDataType_t tags used by cublasGemmEx.
 #[repr(i32)]
 #[derive(Clone, Copy)]
@@ -21,6 +29,16 @@ pub(crate) enum MatrixType {
 
 pub(crate) type Snapshot = Vec<Packed>;
 pub(crate) struct Packed(DeviceBuffer<u8>);
+/// Backbone states that stay on the GPU, where the head reads them.
+pub(crate) struct Hidden(pub Arc<Packed>);
+
+impl Hidden {
+    /// How many values there are.
+    pub fn len(&self) -> usize {
+        self.0.bytes() / 4
+    }
+}
+
 pub(crate) struct Projection {
     pub cols: usize,
     pub rows: usize,
@@ -250,6 +268,32 @@ impl Engine {
         .map_err(|e| format!("{name}: {e:?}"))
     }
 
+    /// Whether the first `len` FP32 values of `x` are finite. Waits for the GPU.
+    pub fn all_finite(&self, x: &Packed, len: usize) -> Result<bool, String> {
+        assert!(len <= x.bytes() / 4 && len <= u32::MAX as usize);
+        if len == 0 {
+            return Ok(true);
+        }
+        let found = self.alloc(4)?;
+        let len = len as u32;
+        // SAFETY: the kernel reads `len` values of `x` and writes one word.
+        unsafe {
+            let grid = (len.div_ceil(256), 1);
+            launch!(
+                self,
+                "find_non_finite",
+                grid,
+                256,
+                x.ptr(),
+                found.ptr(),
+                len
+            )?;
+        }
+        let mut word = [0f32];
+        found.read(0, &mut word)?;
+        Ok(word[0].to_bits() == 0)
+    }
+
     /// Row-major Y = X W^T with FP32 accumulation and output.
     pub unsafe fn project(
         &self,
@@ -294,14 +338,6 @@ impl Engine {
     }
 }
 
-// CUDA copies argument values during launch. Borrow temporaries through the call.
-macro_rules! launch {
-    ($dev:expr, $name:expr, $grid:expr, $threads:expr, $($arg:expr),+ $(,)?) => {
-        $dev.launch($name,$grid,$threads,&mut [$(std::ptr::from_ref(&$arg).cast_mut().cast()),+])
-    };
-}
-pub(crate) use launch;
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -324,5 +360,28 @@ mod tests {
             .read(0, &mut value)
             .unwrap();
         assert_eq!(value, [1., 2.]);
+    }
+
+    #[test]
+    fn finds_values_that_are_not_finite() {
+        let gpu = Device::new().unwrap();
+        for len in [1usize, 255, 256, 257, 5000] {
+            // One more value than is looked at, and that one is bad.
+            let mut values = [f32::MAX, -f32::MAX, 1e-45, 0., -0.].repeat(1001);
+            values[len] = f32::NAN;
+            let finite = |values: &[f32]| {
+                let bytes: Vec<u8> = values.iter().flat_map(|v| v.to_le_bytes()).collect();
+                gpu.all_finite(&gpu.pack_plain(&bytes).unwrap(), len)
+                    .unwrap()
+            };
+            assert!(finite(&values), "{len}");
+            for bad in [f32::NAN, -f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+                for at in [0, len / 2, len - 1] {
+                    let mut values = values.clone();
+                    values[at] = bad;
+                    assert!(!finite(&values), "{bad} at {at} of {len}");
+                }
+            }
+        }
     }
 }

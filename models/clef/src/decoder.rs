@@ -7,6 +7,12 @@ pub(crate) use crate::qwen35::Qwen35PromptSnap as PromptSnapshot;
 use crate::qwen35::{OUTPUT_EMBEDDINGS, Qwen35};
 use crate::vision::PromptMultimodal;
 
+/// Final normalized states, `hidden_size` values for each token.
+#[cfg(not(windows))]
+pub(crate) type Hidden = Vec<f32>;
+#[cfg(windows)]
+pub(crate) use crate::gpu::Hidden;
+
 pub struct Decoder<'a> {
     checkpoint: &'a Checkpoint,
     model: Qwen35,
@@ -45,7 +51,7 @@ impl Decoder<'_> {
         &mut self,
         tokens: &[u32],
         cuts: &[usize],
-    ) -> Result<(Vec<f32>, Vec<PromptSnapshot>), String> {
+    ) -> Result<(Hidden, Vec<PromptSnapshot>), String> {
         let start = self.position.ok_or("decoder state is invalid")?;
         let end = start + tokens.len();
         if let Some(&t) = tokens.iter().find(|&&t| t as usize >= self.vocab) {

@@ -16,7 +16,7 @@ use tokenizers::Tokenizer;
 use crate::{
     Checkpoint, Decoder,
     clef_gpu::{Gpu, Run, Tensor},
-    decoder::PromptSnapshot,
+    decoder::{Hidden, PromptSnapshot},
     vision::{ImageSpanKey, PromptMultimodal},
 };
 
@@ -696,6 +696,19 @@ impl JointHead {
         })
     }
 
+    #[cfg(windows)]
+    fn upload(&self, hidden: &Hidden) -> Result<Tensor, String> {
+        if self.hidden_size == 0
+            || hidden.len() == 0
+            || !hidden.len().is_multiple_of(self.hidden_size)
+        {
+            return Err("backbone hidden states do not match the head".into());
+        }
+        // They are on the GPU already.
+        Ok(Tensor::of_states(hidden, self.hidden_size))
+    }
+
+    #[cfg(not(windows))]
     fn upload(&self, hidden: &[f32]) -> Result<Tensor, String> {
         if self.hidden_size == 0
             || hidden.is_empty()
@@ -709,7 +722,7 @@ impl JointHead {
 
     /// What the head keeps of backbone rows it will only attend over: their projection,
     /// `width` values per token instead of `hidden_size`, after those of `earlier`.
-    fn remember(&self, earlier: Option<&Tensor>, hidden: Vec<f32>) -> Result<Tensor, String> {
+    fn remember(&self, earlier: Option<&Tensor>, hidden: Hidden) -> Result<Tensor, String> {
         let raw = self.upload(&hidden)?;
         let skip = earlier.map_or(0, |m| m.rows);
         let memory = self
@@ -734,7 +747,7 @@ impl JointHead {
         encoded: &Encoded,
         request: &Request,
         earlier: Option<&Tensor>,
-        hidden: Vec<f32>,
+        hidden: Hidden,
         mut output_row: impl FnMut(u32) -> Result<Vec<f32>, String>,
     ) -> Result<(Vec<Vec<f32>>, Tensor), String> {
         let (len, skip) = (encoded.ids.len(), earlier.map_or(0, |m| m.rows));
