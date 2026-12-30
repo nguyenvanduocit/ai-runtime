@@ -166,13 +166,14 @@ def export():
     )
 
 
-index = {}
-with open("native.tmp", "wb") as f:
-    f.write(bytes(65536))
-    export()
-    f.write(bytes(-f.tell() % 16384))
-    meta = json.dumps(index).encode()
-    assert len(meta) < 65532
-    f.seek(0)
-    f.write(len(meta).to_bytes(4, "little") + meta)
-os.replace("native.tmp", "native.bin")
+if __name__ == "__main__":
+    index = {}
+    with open("native.tmp", "wb") as f:
+        f.write(bytes(65536))
+        export()
+        f.write(bytes(-f.tell() % 16384))
+        meta = json.dumps(index).encode()
+        assert len(meta) < 65532
+        f.seek(0)
+        f.write(len(meta).to_bytes(4, "little") + meta)
+    os.replace("native.tmp", "native.bin")

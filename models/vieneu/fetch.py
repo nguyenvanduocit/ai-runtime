@@ -3,6 +3,7 @@ from pathlib import Path
 import hashlib
 import json
 import subprocess
+import sys
 
 ROOT = Path(__file__).resolve().parent / "models"
 HF = "https://huggingface.co"
@@ -13,8 +14,8 @@ def digest(file):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def fetch():
-    for entry in json.loads(Path(__file__).with_name("models.json").read_text()):
+def fetch(manifest="models.json"):
+    for entry in json.loads(Path(__file__).with_name(manifest).read_text()):
         path = ROOT / entry["path"]
         path.parent.mkdir(exist_ok=True, parents=True)
         if path.exists() and digest(path) == entry["sha256"]:
@@ -29,4 +30,6 @@ def fetch():
 
 
 if __name__ == "__main__":
-    fetch()
+    # The CUDA engine also needs the FP32 weights in models-cuda.json.
+    for name in sys.argv[1:] or ["models.json"]:
+        fetch(name)
