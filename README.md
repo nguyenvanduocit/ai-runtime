@@ -1,4 +1,4 @@
-![AI Runtime — local speech and question answering in Rust: VieNeu TTS, TinyASR and Clef. Waveform of the 2.88-second Hải Đăng sample.](docs/figures/social-preview.png)
+[![AI Runtime on Mac mini M4. VieNeu-TTS by Phạm Nguyễn Ngọc Bảo, TinyASR by Dmytro Karaush and Clef Flash by Cloudflare. QR code links to the repository.](docs/figures/ai-runtime-m4-qr.png)](https://github.com/nguyenvanduocit/ai-runtime)
 
 # AI Runtime
 
