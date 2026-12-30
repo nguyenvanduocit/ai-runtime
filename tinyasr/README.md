@@ -1,5 +1,13 @@
 # TinyASR tiếng Việt trên Apple Silicon
 
+![TinyASR trên M4 với bốn luồng. CPU trả dòng đầu sớm nhất, ANE xử lý cặp WAV nhanh nhất khi đã nạp.](../docs/figures/asr.svg)
+
+**Một lệnh, một tệp ngắn** · Với mẫu Mai Anh dài 3,28 giây, dùng `--device cpu` để giảm thời gian khởi động.
+
+**Nhiều tệp trong cùng một lệnh** · Trên cặp Mai Anh và Hải Đăng, `--device ane` giảm thời gian xử lý mỗi cặp sau khi nạp từ 80,2 xuống 68,8 ms. Kết quả này chưa cho biết tốc độ khi nhận lời nói trực tiếp.
+
+[Quy trình đo](../docs/README.md#tinyasr) · [Kết quả gốc](../docs/data/tinyasr.json)
+
 Chạy nhận dạng tiếng Việt ngoại tuyến, độc lập với Clef. Mặc định dùng CPU. Trên Apple Silicon có thể dùng Metal hoặc Apple Neural Engine (ANE) qua Core ML. Có thể nhận WAV do VieNeu v3 Turbo tạo ra hoặc đọc thẳng từng khối âm thanh từ VieNeu. Chương trình không mở cổng mạng, không tự bật micro.
 
 ## Chạy trên máy đã cài

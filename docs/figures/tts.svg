@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="388" viewBox="0 0 1000 388" role="img">
+<title>VieNeu · thời gian tới khối PCM đầu, thời gian tổng và RSS đỉnh</title>
+<rect x="0.0" y="0.0" width="1000.0" height="388.0" rx="16" fill="#f6f9fb"/>
+<text x="36.0" y="39" font-family="Consolas, Menlo, monospace" font-size="17" font-weight="700" text-anchor="start" fill="#007969">01   /   VIENEU V3 TURBO     •     M4</text>
+<text x="36.0" y="81" font-family="Arial, Helvetica, sans-serif" font-size="31" font-weight="700" text-anchor="start" fill="#102336">Cùng văn bản, lúc nào có âm thanh?</text>
+<text x="36.0" y="122" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="400" text-anchor="start" fill="#496076">Hải Đăng  ·  seed 42</text>
+<text x="265.0" y="122" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" text-anchor="start" fill="#b64119">●  PCM đầu</text>
+<text x="455.0" y="122" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" text-anchor="start" fill="#007969">▬  Xong cả câu</text>
+<text x="948.0" y="122" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" text-anchor="end" fill="#496076">RSS đỉnh</text>
+<rect x="265.0" y="141.0" width="1.0" height="189.0" rx="0" fill="#d3dfe6"/>
+<text x="265.0" y="358" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="400" text-anchor="middle" fill="#496076">0 ms</text>
+<rect x="394.0" y="141.0" width="1.0" height="189.0" rx="0" fill="#d3dfe6"/>
+<text x="394.0" y="358" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="400" text-anchor="middle" fill="#496076">150 ms</text>
+<rect x="523.0" y="141.0" width="1.0" height="189.0" rx="0" fill="#d3dfe6"/>
+<text x="523.0" y="358" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="400" text-anchor="middle" fill="#496076">300 ms</text>
+<rect x="652.0" y="141.0" width="1.0" height="189.0" rx="0" fill="#d3dfe6"/>
+<text x="652.0" y="358" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="400" text-anchor="middle" fill="#496076">450 ms</text>
+<rect x="781.0" y="141.0" width="1.0" height="189.0" rx="0" fill="#d3dfe6"/>
+<text x="781.0" y="358" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="400" text-anchor="middle" fill="#496076">600 ms</text>
+<text x="36.0" y="168" font-family="Arial, Helvetica, sans-serif" font-size="21" font-weight="400" text-anchor="start" fill="#102336">ONNX gốc</text>
+<rect x="265.0" y="154.0" width="508.0" height="14.0" rx="3" fill="#546e84"/>
+<circle cx="330.8" cy="161" r="8" fill="#ff814a" stroke="white" stroke-width="2"/>
+<text x="253.0" y="167" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="700" text-anchor="end" fill="#b64119">76</text>
+<text x="783.0" y="168" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="700" text-anchor="start" fill="#546e84">591</text>
+<text x="948.0" y="168" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="700" text-anchor="end" fill="#546e84">896 MiB</text>
+<text x="36.0" y="218" font-family="Arial, Helvetica, sans-serif" font-size="21" font-weight="400" text-anchor="start" fill="#102336">ONNX tối ưu</text>
+<rect x="265.0" y="204.0" width="481.3" height="14.0" rx="3" fill="#546e84"/>
+<circle cx="333.6" cy="211" r="8" fill="#ff814a" stroke="white" stroke-width="2"/>
+<text x="253.0" y="217" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="700" text-anchor="end" fill="#b64119">80</text>
+<text x="756.3" y="218" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="700" text-anchor="start" fill="#546e84">560</text>
+<text x="948.0" y="218" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="700" text-anchor="end" fill="#546e84">913 MiB</text>
+<text x="36.0" y="268" font-family="Arial, Helvetica, sans-serif" font-size="21" font-weight="400" text-anchor="start" fill="#102336">Rust trước</text>
+<rect x="265.0" y="254.0" width="412.7" height="14.0" rx="3" fill="#546e84"/>
+<circle cx="335.3" cy="261" r="8" fill="#ff814a" stroke="white" stroke-width="2"/>
+<text x="253.0" y="267" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="700" text-anchor="end" fill="#b64119">82</text>
+<text x="687.7" y="268" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="700" text-anchor="start" fill="#546e84">480</text>
+<text x="948.0" y="268" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="700" text-anchor="end" fill="#546e84">325 MiB</text>
+<text x="36.0" y="318" font-family="Arial, Helvetica, sans-serif" font-size="21" font-weight="700" text-anchor="start" fill="#102336">Rust hiện tại</text>
+<rect x="265.0" y="304.0" width="309.1" height="14.0" rx="3" fill="#007969"/>
+<circle cx="333.8" cy="311" r="8" fill="#ff814a" stroke="white" stroke-width="2"/>
+<text x="253.0" y="317" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="700" text-anchor="end" fill="#b64119">80</text>
+<text x="584.1" y="318" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="700" text-anchor="start" fill="#007969">359</text>
+<text x="948.0" y="318" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="700" text-anchor="end" fill="#007969">306 MiB</text>
+</svg>

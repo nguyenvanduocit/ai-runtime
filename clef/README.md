@@ -1,5 +1,11 @@
 # Clef
 
+![Clef trên M4. Khi dùng lại 674 trong 951 token, thời gian phía máy chủ giảm từ 4,238 xuống 1,340 giây.](../docs/figures/clef.svg)
+
+**Khi đổi câu hỏi, giữ nguyên phần mô tả chung ở đầu `state`.** Clef giữ trạng thái của yêu cầu gần nhất. Nếu có ảnh, nội dung và vị trí ảnh cũng phải khớp. Trong phản hồi, xem `usage.cached_tokens` để biết số token được dùng lại và `usage.latency_ms` để biết thời gian xử lý trên máy chủ. Dùng `POST /v1/cache/clear` để xóa trạng thái giữa hai phép đo.
+
+[Quy trình đo trên Metal](../docs/README.md#clef) · [Dữ liệu 12 cặp yêu cầu](../docs/data/clef.json) · [Điều kiện chọn kernel CUDA](../README.md#cuda)
+
 Clef chạy mô hình **clef-flash** bản MLX 4-bit. Mô hình nhận trạng thái, ảnh và câu hỏi, rồi trả về các lựa chọn kèm độ chắc chắn. Cùng một thư mục trọng số dùng được cho cả hai nền tảng.
 
 Để chuyển giọng nói tiếng Việt thành văn bản trên Apple Silicon, xem [TinyASR và VieNeu](../tinyasr/README.md). Công cụ này chạy độc lập khi Clef tắt.

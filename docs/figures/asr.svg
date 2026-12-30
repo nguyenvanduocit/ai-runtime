@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="352" viewBox="0 0 1000 352" role="img">
+<title>TinyASR · lần đầu xuất văn bản và nhận dạng cặp WAV sau khi nạp</title>
+<rect x="0.0" y="0.0" width="1000.0" height="352.0" rx="16" fill="#f6f9fb"/>
+<text x="36.0" y="39" font-family="Consolas, Menlo, monospace" font-size="17" font-weight="700" text-anchor="start" fill="#007969">02   /   TINYASR VI     •     M4</text>
+<text x="36.0" y="81" font-family="Arial, Helvetica, sans-serif" font-size="31" font-weight="700" text-anchor="start" fill="#102336">Chép lời một tệp hay xử lý cả loạt?</text>
+<text x="165.0" y="125" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="700" text-anchor="start" fill="#102336">Từ mở CLI tới dòng đầu</text>
+<text x="165.0" y="153" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="400" text-anchor="start" fill="#496076">Mai Anh  ·  3,28 s  ·  n = 6</text>
+<rect x="165.0" y="170.0" width="1.0" height="131.0" rx="0" fill="#d3dfe6"/>
+<text x="165.0" y="328" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="400" text-anchor="middle" fill="#496076">0 ms</text>
+<rect x="265.0" y="170.0" width="1.0" height="131.0" rx="0" fill="#d3dfe6"/>
+<text x="265.0" y="328" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="400" text-anchor="middle" fill="#496076">50 ms</text>
+<rect x="365.0" y="170.0" width="1.0" height="131.0" rx="0" fill="#d3dfe6"/>
+<text x="365.0" y="328" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="400" text-anchor="middle" fill="#496076">100 ms</text>
+<rect x="465.0" y="170.0" width="1.0" height="131.0" rx="0" fill="#d3dfe6"/>
+<text x="465.0" y="328" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="400" text-anchor="middle" fill="#496076">150 ms</text>
+<text x="590.0" y="125" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="700" text-anchor="start" fill="#102336">Đã nạp, xử lý hai WAV</text>
+<text x="590.0" y="153" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="400" text-anchor="start" fill="#496076">Cả cặp  ·  6,16 s  ·  n = 30</text>
+<rect x="590.0" y="170.0" width="1.0" height="131.0" rx="0" fill="#d3dfe6"/>
+<text x="590.0" y="328" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="400" text-anchor="middle" fill="#496076">0 ms</text>
+<rect x="690.0" y="170.0" width="1.0" height="131.0" rx="0" fill="#d3dfe6"/>
+<text x="690.0" y="328" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="400" text-anchor="middle" fill="#496076">50 ms</text>
+<rect x="790.0" y="170.0" width="1.0" height="131.0" rx="0" fill="#d3dfe6"/>
+<text x="790.0" y="328" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="400" text-anchor="middle" fill="#496076">100 ms</text>
+<rect x="890.0" y="170.0" width="1.0" height="131.0" rx="0" fill="#d3dfe6"/>
+<text x="890.0" y="328" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="400" text-anchor="middle" fill="#496076">150 ms</text>
+<text x="36.0" y="197" font-family="Arial, Helvetica, sans-serif" font-size="21" font-weight="700" text-anchor="start" fill="#102336">CPU</text>
+<rect x="165.0" y="181.0" width="144.3" height="18.0" rx="3" fill="#007969"/>
+<text x="318.3" y="197" font-family="Arial, Helvetica, sans-serif" font-size="19" font-weight="700" text-anchor="start" fill="#007969">72,1</text>
+<rect x="590.0" y="181.0" width="160.5" height="18.0" rx="3" fill="#546e84"/>
+<text x="759.5" y="197" font-family="Arial, Helvetica, sans-serif" font-size="19" font-weight="700" text-anchor="start" fill="#546e84">80,2</text>
+<text x="36.0" y="242" font-family="Arial, Helvetica, sans-serif" font-size="21" font-weight="700" text-anchor="start" fill="#102336">Metal</text>
+<rect x="165.0" y="226.0" width="290.4" height="18.0" rx="3" fill="#546e84"/>
+<text x="464.4" y="242" font-family="Arial, Helvetica, sans-serif" font-size="19" font-weight="700" text-anchor="start" fill="#546e84">145,2</text>
+<rect x="590.0" y="226.0" width="146.2" height="18.0" rx="3" fill="#546e84"/>
+<text x="745.2" y="242" font-family="Arial, Helvetica, sans-serif" font-size="19" font-weight="700" text-anchor="start" fill="#546e84">73,1</text>
+<text x="36.0" y="287" font-family="Arial, Helvetica, sans-serif" font-size="21" font-weight="700" text-anchor="start" fill="#102336">ANE</text>
+<rect x="165.0" y="271.0" width="274.5" height="18.0" rx="3" fill="#546e84"/>
+<text x="448.5" y="287" font-family="Arial, Helvetica, sans-serif" font-size="19" font-weight="700" text-anchor="start" fill="#546e84">137,3</text>
+<rect x="590.0" y="271.0" width="137.6" height="18.0" rx="3" fill="#007969"/>
+<text x="736.6" y="287" font-family="Arial, Helvetica, sans-serif" font-size="19" font-weight="700" text-anchor="start" fill="#007969">68,8</text>
+</svg>

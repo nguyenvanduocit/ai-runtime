@@ -1,0 +1,230 @@
+{
+  "states": {
+    "short": "The room is brightly lit, and a man is sitting at the table reading a book.",
+    "long": "The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room has a table and chairs. The room is brightly lit, and a man is sitting at the table reading a book."
+  },
+  "prime": {
+    "light": {
+      "type": "noul",
+      "instructions": "Is the light on?"
+    }
+  },
+  "questions": {
+    "room": {
+      "type": "choice",
+      "instructions": "What is the state of the room?",
+      "criteria": {
+        "empty": "No people",
+        "asleep": "Someone is sleeping",
+        "awake": "Someone is awake"
+      }
+    },
+    "brightness": {
+      "type": "score",
+      "instructions": "How bright is the room?",
+      "criteria": [
+        "dark",
+        "dim",
+        "bright"
+      ]
+    },
+    "person": {
+      "type": "noul",
+      "instructions": "Is anyone present?"
+    }
+  },
+  "runs": [
+    {
+      "state": "short",
+      "trial": 1,
+      "cleared": {
+        "cached_tokens": 0,
+        "input_tokens": 327,
+        "latency_ms": 1593.2,
+        "output_tokens": 0
+      },
+      "reused": {
+        "cached_tokens": 50,
+        "input_tokens": 327,
+        "latency_ms": 1316.4,
+        "output_tokens": 0
+      }
+    },
+    {
+      "state": "short",
+      "trial": 2,
+      "reused": {
+        "cached_tokens": 50,
+        "input_tokens": 327,
+        "latency_ms": 1315.9,
+        "output_tokens": 0
+      },
+      "cleared": {
+        "cached_tokens": 0,
+        "input_tokens": 327,
+        "latency_ms": 1595.9,
+        "output_tokens": 0
+      }
+    },
+    {
+      "state": "short",
+      "trial": 3,
+      "cleared": {
+        "cached_tokens": 0,
+        "input_tokens": 327,
+        "latency_ms": 1594.9,
+        "output_tokens": 0
+      },
+      "reused": {
+        "cached_tokens": 50,
+        "input_tokens": 327,
+        "latency_ms": 1316.6,
+        "output_tokens": 0
+      }
+    },
+    {
+      "state": "short",
+      "trial": 4,
+      "reused": {
+        "cached_tokens": 50,
+        "input_tokens": 327,
+        "latency_ms": 1315.7,
+        "output_tokens": 0
+      },
+      "cleared": {
+        "cached_tokens": 0,
+        "input_tokens": 327,
+        "latency_ms": 1594.5,
+        "output_tokens": 0
+      }
+    },
+    {
+      "state": "short",
+      "trial": 5,
+      "cleared": {
+        "cached_tokens": 0,
+        "input_tokens": 327,
+        "latency_ms": 1596.2,
+        "output_tokens": 0
+      },
+      "reused": {
+        "cached_tokens": 50,
+        "input_tokens": 327,
+        "latency_ms": 1319.2,
+        "output_tokens": 0
+      }
+    },
+    {
+      "state": "short",
+      "trial": 6,
+      "reused": {
+        "cached_tokens": 50,
+        "input_tokens": 327,
+        "latency_ms": 1315.8,
+        "output_tokens": 0
+      },
+      "cleared": {
+        "cached_tokens": 0,
+        "input_tokens": 327,
+        "latency_ms": 1594.8,
+        "output_tokens": 0
+      }
+    },
+    {
+      "state": "long",
+      "trial": 1,
+      "cleared": {
+        "cached_tokens": 0,
+        "input_tokens": 951,
+        "latency_ms": 4254.0,
+        "output_tokens": 0
+      },
+      "reused": {
+        "cached_tokens": 674,
+        "input_tokens": 951,
+        "latency_ms": 1339.5,
+        "output_tokens": 0
+      }
+    },
+    {
+      "state": "long",
+      "trial": 2,
+      "reused": {
+        "cached_tokens": 674,
+        "input_tokens": 951,
+        "latency_ms": 1338.6,
+        "output_tokens": 0
+      },
+      "cleared": {
+        "cached_tokens": 0,
+        "input_tokens": 951,
+        "latency_ms": 4236.8,
+        "output_tokens": 0
+      }
+    },
+    {
+      "state": "long",
+      "trial": 3,
+      "cleared": {
+        "cached_tokens": 0,
+        "input_tokens": 951,
+        "latency_ms": 4237.1,
+        "output_tokens": 0
+      },
+      "reused": {
+        "cached_tokens": 674,
+        "input_tokens": 951,
+        "latency_ms": 1338.8,
+        "output_tokens": 0
+      }
+    },
+    {
+      "state": "long",
+      "trial": 4,
+      "reused": {
+        "cached_tokens": 674,
+        "input_tokens": 951,
+        "latency_ms": 1340.3,
+        "output_tokens": 0
+      },
+      "cleared": {
+        "cached_tokens": 0,
+        "input_tokens": 951,
+        "latency_ms": 4268.7,
+        "output_tokens": 0
+      }
+    },
+    {
+      "state": "long",
+      "trial": 5,
+      "cleared": {
+        "cached_tokens": 0,
+        "input_tokens": 951,
+        "latency_ms": 4238.3,
+        "output_tokens": 0
+      },
+      "reused": {
+        "cached_tokens": 674,
+        "input_tokens": 951,
+        "latency_ms": 1339.9,
+        "output_tokens": 0
+      }
+    },
+    {
+      "state": "long",
+      "trial": 6,
+      "reused": {
+        "cached_tokens": 674,
+        "input_tokens": 951,
+        "latency_ms": 1341.3,
+        "output_tokens": 0
+      },
+      "cleared": {
+        "cached_tokens": 0,
+        "input_tokens": 951,
+        "latency_ms": 4238.5,
+        "output_tokens": 0
+      }
+    }
+  ]
+}

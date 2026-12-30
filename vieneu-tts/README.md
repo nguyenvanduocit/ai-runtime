@@ -1,5 +1,15 @@
 # VieNeu v3 Turbo trên Apple Silicon
 
+## Độ trễ khối đầu
+
+![15 lượt trên M4, 9 lượt dưới 100 ms và lượt chậm nhất 217 ms.](../docs/figures/latency.svg)
+
+Mỗi chấm là một lượt đo từ lúc kết nối socket cục bộ đến khi nhận đủ khối PCM đầu tiên. Năm lượt mỗi câu dùng giọng Hải Đăng, seed 42, mô hình đã nạp, câu trước khác câu đang đo. Vạch cam đánh dấu 100 ms.
+
+**Câu ngắn đạt 5/5, câu vừa 3/5, câu dài 1/5.** Nếu mở tiến trình mới để đọc câu vừa, trung vị từ lúc khởi chạy đến khối đầu là 426 ms. Thời gian này chưa bao gồm kết nối Cove và phát ra loa.
+
+[CSV từng lượt](benchmarks/m4-interleaved/raw.csv) · [5 lần khởi động](benchmarks/m4-interleaved/startups.json) · [So sánh ONNX và Rust](../README.md#vieneu)
+
 Mac mini tạo tiếng Việt bằng Rust với 25 giọng có sẵn. MacBook Air chỉ nhận âm thanh khi dùng `--air`. Mặc định là giọng Mai Anh. Tất cả lệnh bên dưới chạy trên Mac mini, trong `ai-runtime/vieneu-tts`.
 
 ## Dùng ngay

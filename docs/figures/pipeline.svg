@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="225" viewBox="0 0 1000 225" role="img">
+<title>VieNeu · hai luồng và hàng đợi giới hạn hai khối</title>
+<rect x="0.0" y="0.0" width="1000.0" height="225.0" rx="16" fill="#0c1b29"/>
+<text x="32.0" y="40" font-family="Consolas, Menlo, monospace" font-size="17" font-weight="700" text-anchor="start" fill="#53efd0">VIENEU   /   ĐƯỜNG ĐI CỦA MỘT CÂU</text>
+<rect x="30.0" y="64.0" width="292.0" height="130.0" rx="10" fill="#193449"/>
+<text x="50.0" y="97" font-family="Consolas, Menlo, monospace" font-size="16" font-weight="700" text-anchor="start" fill="#53efd0">LUỒNG 1</text>
+<text x="50.0" y="134" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="700" text-anchor="start" fill="#f6f9fb">Sinh mã âm thanh</text>
+<text x="50.0" y="168" font-family="Arial, Helvetica, sans-serif" font-size="19" font-weight="400" text-anchor="start" fill="#c4d9e8">16 kênh mỗi khung</text>
+<rect x="366.0" y="64.0" width="252.0" height="130.0" rx="10" fill="#193449"/>
+<text x="386.0" y="97" font-family="Consolas, Menlo, monospace" font-size="16" font-weight="700" text-anchor="start" fill="#ffb478">HÀNG ĐỢI</text>
+<text x="386.0" y="134" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="700" text-anchor="start" fill="#f6f9fb">Tối đa 2 khối</text>
+<text x="386.0" y="168" font-family="Arial, Helvetica, sans-serif" font-size="19" font-weight="400" text-anchor="start" fill="#c4d9e8">2 khung đầu, rồi ≤ 6</text>
+<rect x="662.0" y="64.0" width="308.0" height="130.0" rx="10" fill="#193449"/>
+<text x="682.0" y="97" font-family="Consolas, Menlo, monospace" font-size="16" font-weight="700" text-anchor="start" fill="#53efd0">LUỒNG 2</text>
+<text x="682.0" y="134" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="700" text-anchor="start" fill="#f6f9fb">Giải mã MOSS</text>
+<text x="682.0" y="168" font-family="Arial, Helvetica, sans-serif" font-size="19" font-weight="400" text-anchor="start" fill="#c4d9e8">PCM mono 48 kHz</text>
+<path d="M328 129h30m-9 -9l9 9 -9 9" stroke="#53efd0" stroke-width="3" fill="none"/>
+<path d="M624 129h30m-9 -9l9 9 -9 9" stroke="#53efd0" stroke-width="3" fill="none"/>
+</svg>
