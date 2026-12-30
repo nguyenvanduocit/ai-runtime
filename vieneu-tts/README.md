@@ -1,18 +1,18 @@
-# VieNeu v3 Turbo trên Apple Silicon
+# VieNeu v3 Turbo on Apple Silicon
 
-## Độ trễ khối đầu
+## First-block latency
 
-![15 lượt trên M4, 9 lượt dưới 100 ms và lượt chậm nhất 217 ms.](../docs/figures/latency.svg)
+![Of 15 M4 requests, nine returned the first PCM block in under 100 ms. The slowest took 217 ms.](../docs/figures/latency.svg)
 
-Mỗi chấm là một lượt đo từ lúc kết nối socket cục bộ đến khi nhận đủ khối PCM đầu tiên. Năm lượt mỗi câu dùng giọng Hải Đăng, seed 42, mô hình đã nạp, câu trước khác câu đang đo. Vạch cam đánh dấu 100 ms.
+Each dot measures time from the local socket connection to receipt of the first complete PCM block. Each prompt ran five times with the Hải Đăng voice, seed 42 and the model already loaded. The prompt changed between consecutive requests. The orange line marks 100 ms.
 
-**Câu ngắn đạt 5/5, câu vừa 3/5, câu dài 1/5.** Nếu mở tiến trình mới để đọc câu vừa, trung vị từ lúc khởi chạy đến khối đầu là 426 ms. Thời gian này chưa bao gồm kết nối Cove và phát ra loa.
+**All five short requests beat 100 ms, compared with three medium requests and one long request.** Starting a new process for the medium prompt raised the median time to first audio to 426 ms. Timing excludes the Cove connection and speaker playback.
 
-[CSV từng lượt](benchmarks/m4-interleaved/raw.csv) · [5 lần khởi động](benchmarks/m4-interleaved/startups.json) · [So sánh ONNX và Rust](../README.md#vieneu)
+[Per-request CSV](benchmarks/m4-interleaved/raw.csv) · [Five process launches](benchmarks/m4-interleaved/startups.json) · [ONNX vs. Rust](../README.md#vieneu)
 
-Mac mini tạo tiếng Việt bằng Rust với 25 giọng có sẵn. MacBook Air chỉ nhận âm thanh khi dùng `--air`. Mặc định là giọng Mai Anh. Tất cả lệnh bên dưới chạy trên Mac mini, trong `ai-runtime/vieneu-tts`.
+The Rust runtime synthesizes Vietnamese speech on the Mac mini with 25 built-in voices. Mai Anh is the default. With `--air`, a MacBook Air receives the audio for playback. Run the commands below on the Mac mini from `ai-runtime/vieneu-tts`.
 
-## Dùng ngay
+## Quick start
 
 ```sh
 ./speak --start
@@ -24,36 +24,42 @@ Mac mini tạo tiếng Việt bằng Rust với 25 giọng có sẵn. MacBook Ai
 ./speak --stop
 ```
 
-Dùng `./speak --air -v "Hải Đăng"` rồi nhập từng dòng để đọc liên tiếp. Ctrl+D kết thúc phiên nhập. Dùng `--seed 123` để thay đổi cách đọc. Khi không có `--air`, chương trình lưu WAV mono 48 kHz PCM 16 bit tại đường dẫn sau `-o`, mặc định là `sample.wav`. Tệp đích được thay thế sau khi tổng hợp thành công.
+Run `./speak --air -v "Hải Đăng"` and type one line at a time for continuous playback. Press Ctrl+D to finish. Use `--seed 123` to vary the delivery. Without `--air`, the program writes a mono 48 kHz, 16-bit PCM WAV to the path given by `-o`, defaulting to `sample.wav`. It replaces the destination only after successful synthesis.
 
-`--start` nạp mô hình vào một tiến trình dùng chung, xử lý lần lượt từng yêu cầu qua socket Unix trong thư mục riêng `.runtime`. Tiến trình này không tự khởi động khi bật máy. `--serve` chạy ở tiền cảnh để xem lỗi. Khi không có tiến trình thường trú, mỗi lệnh tự nạp mô hình và thoát khi xong. Sau khi cập nhật mã hoặc trọng số, dùng `./speak --stop && ./speak --start` để nạp lại.
+`--start` loads the model into a shared process that handles requests sequentially over a Unix socket in the private `.runtime` directory. It does not start automatically at boot. Use `--serve` to run in the foreground and see errors. Without a resident process, each command loads the model and exits when done. After updating code or weights, reload with `./speak --stop && ./speak --start`.
 
-## Phát qua Cove
+## Playback over Cove
 
-Cả hai máy cần kết nối Cove. Máy Air dùng `/usr/bin/nc` và SoX đã cài ở `/opt/homebrew/bin/play`. Đặt `VIENEU_SOURCE_HOST` thành tên máy tạo tiếng và `VIENEU_AIR_HOST` thành tên máy phát trong Cove trước khi dùng `--air`. Khi dùng `./speak`, có thể lưu hai tên này trên một dòng, cách nhau bằng dấu cách, vào tệp cục bộ `.cove-hosts` theo thứ tự máy tạo tiếng rồi máy phát. Bản Rust mở một cổng tạm trên 127.0.0.1 qua Cove. Trong chế độ nhập từng dòng, kết nối và trình phát được dùng chung từ dòng có nội dung đầu tiên đến Ctrl+D. Sau mỗi dòng có 120 ms im lặng để đẩy phần âm thanh cuối ra khỏi bộ đệm. Hai lệnh riêng biệt sẽ mở hai kết nối riêng. Chỉ các khối PCM đi qua kết nối này. Không lưu tệp trên Air, không đổi âm lượng, không phát lại tự động khi kết nối bị ngắt. Không dùng chung `--air` và `-o`.
+Connect both Macs to Cove. The Air needs `/usr/bin/nc` and SoX at `/opt/homebrew/bin/play`. Before using `--air`, set `VIENEU_SOURCE_HOST` to the synthesis machine’s Cove name and `VIENEU_AIR_HOST` to the playback machine’s Cove name. With `./speak`, you can also save these names in the local `.cove-hosts` file on one line, separated by a space, source first.
 
-## Cài mới
+The Rust runtime opens a temporary port on 127.0.0.1 through Cove. In interactive mode, it reuses the connection and player from the first nonempty line until Ctrl+D. After each line, 120 ms of silence flushes the playback buffer. Separate invocations open separate connections.
 
-Cần Mac Apple Silicon với macOS 14.4 trở lên, Xcode Command Line Tools, Rust mới (edition 2024, hỗ trợ File::try_lock), uv và curl. Chạy `./setup.sh`. Khi đã có môi trường Python và trọng số gốc, có thể chạy riêng `./setup-native.sh`.
+Only PCM blocks travel over this connection. The player leaves no files on the Air, preserves the volume setting and never replays audio automatically after a disconnect. Use `--air` and `-o` separately.
 
-Lần cài đầu cần mạng. `models.json` khóa SHA-256 của các tệp [VieNeu-TTS v3 Turbo](https://huggingface.co/pnnbao-ump/VieNeu-TTS-v3-Turbo) và [MOSS Nano](https://huggingface.co/OpenMOSS-Team/MOSS-Audio-Tokenizer-Nano-ONNX). Script cài bản Rust của [SEA-G2P](https://github.com/pnnbao97/sea-g2p) theo commit cố định. Python dùng để chuẩn bị dữ liệu, đóng gói trọng số và xuất mô hình Core ML. Sau khi cài, bản Rust đọc ngoại tuyến từ `models/native.bin`, `models/sea_g2p.bin`, `models/int8/tokenizer.json` và `models/ane/*.mlmodelc`. Giữ nguyên cấu trúc thư mục và đường dẫn tệp thực thi `native/target/release/vieneu-native`.
+## Installation
 
-## Cách chạy trên M4
+Use an Apple Silicon Mac with macOS 14.4 or later, Xcode Command Line Tools, a Rust toolchain supporting edition 2024 and `File::try_lock`, uv and curl. Run `./setup.sh`. If you already have the Python environment and original weights, you can run `./setup-native.sh` separately.
 
-- Rust thực hiện chuẩn hóa tiếng Việt, chuyển thành âm vị, tách token, chạy transformer và lấy mẫu. Các kênh của mỗi khung âm thanh có quan hệ phụ thuộc. Các mã đã xác minh được chốt theo đúng thứ tự.
-- Metal tính các phép chiếu INT8 nhiều hàng khi xử lý đầu vào. Trọng số căn trang có thể chia sẻ vùng nhớ ánh xạ từ tệp. NEON xử lý ma trận nhỏ và dự phòng khi Metal không chạy được. Các phép chiếu Q/K/V và gate/up dùng chung đầu vào đã được gộp. Bảng mã âm thanh lưu BF16 sau khi xác nhận chuyển đổi không mất dữ liệu.
-- MOSS gộp 16 phép chiếu đầu vào, dùng Accelerate và chỉ lưu lịch sử cần thiết. Khối đầu có tối đa 2 khung, các khối sau tối đa 6. Với mỗi khối đủ 6 khung, Core ML chạy 4 mạng feed-forward ở tầng cuối với cấu hình CPU và Neural Engine. Core ML quyết định thiết bị thực tế. Khi thiếu mô hình Core ML hoặc dự đoán thất bại, chương trình dùng Accelerate. Để tắt Core ML, đặt `VIENEU_NO_ANE=1` khi khởi động tiến trình.
-- Bản cũ vẫn có ở `./speak-onnx`. `./speak --reference` dùng SDK gốc, `./speak --portable` dùng bảng FP32 qua Python. Hai tùy chọn này bỏ qua tiến trình Rust. Sai số tính toán có thể thay đổi mã được chọn và độ dài câu đọc. Chỉ hỗ trợ giọng có sẵn.
+Initial setup requires internet access. `models.json` pins SHA-256 checksums for [VieNeu-TTS v3 Turbo](https://huggingface.co/pnnbao-ump/VieNeu-TTS-v3-Turbo) and [MOSS Nano](https://huggingface.co/OpenMOSS-Team/MOSS-Audio-Tokenizer-Nano-ONNX). The installer builds the Rust version of [SEA-G2P](https://github.com/pnnbao97/sea-g2p) from a pinned commit. Python prepares data, packs weights and exports Core ML models.
 
-## Đọc liên tiếp và dự đoán trước
+After setup, Rust runs offline using `models/native.bin`, `models/sea_g2p.bin`, `models/int8/tokenizer.json` and `models/ane/*.mlmodelc`. Keep the directory structure and the executable path `native/target/release/vieneu-native` intact.
 
-Trong một phiên thường trú, chương trình giữ mã âm thanh của đoạn hiện tại và đoạn ngay trước trong RAM, tối đa 300 khung mỗi đoạn. Khi đổi giọng, chương trình ngừng dùng lịch sử của giọng trước. Không lưu lịch sử dự đoán thành tệp. Dùng `./speak --stop` để kết thúc tiến trình.
+## How inference runs on M4
 
-- Mặc định, sau khi sinh hai mã đầu của khung, chương trình tìm tiền tố trùng trong các khung đã sinh và mẫu tham chiếu của giọng. Nếu khớp, NEON tính một nhóm tối đa bốn hàng với cùng trọng số. Mô hình chính xác minh từng mã và chỉ tiêu thụ số ngẫu nhiên tương ứng với các mã đã chốt. Khi dự đoán sai, chương trình giữ mã đúng, loại các hàng theo sau khỏi bộ đệm và đọc tiếp tuần tự. Câu mới ít trùng mã có thể hầu như không sử dụng dự đoán. Dùng `--no-speculate` để ép chạy tuần tự ở bước sinh mã.
-- Một luồng sinh mã và một luồng giải mã MOSS có thể chạy đồng thời. Hàng đợi chứa tối đa hai khối chờ, giúp giới hạn bộ nhớ khi đầu phát chậm. Phát trực tiếp qua tiến trình thường trú còn có một tiến trình khách chuyển tiếp PCM.
-- Bộ đệm transformer, ma trận lượng tử hóa, lịch sử attention và vùng tính MOSS được dùng lại. Chương trình chuẩn bị dung lượng trước mỗi đoạn. Kiểm tra cấp phát chỉ bao phủ heap Rust khi sinh từng khung và giải mã từng khối. Chuẩn hóa văn bản, thiết lập luồng, hàng đợi, thư viện Apple và kết nối vẫn có thể cấp phát.
+- **Text and sampling.** Rust normalizes Vietnamese text, converts it to phonemes, tokenizes it, runs the transformer and samples codes. Channels within an audio frame depend on one another, so the runtime commits verified codes in order.
+- **Metal and NEON.** Metal handles multi-row INT8 projections during input processing. Page-aligned weights can share file-mapped memory. NEON handles small matrices and provides a fallback when Metal is unavailable. The runtime fuses Q/K/V and gate/up projections that share inputs. It stores audio codebooks in BF16 after verifying that conversion is lossless.
+- **MOSS decoding.** MOSS combines 16 input projections, uses Accelerate and retains only the history it needs. The first block holds up to two frames, subsequent blocks up to six. For each full six-frame block, Core ML runs four late-stage feed-forward networks with CPU and Neural Engine enabled. Core ML chooses the actual device. Missing models or failed predictions trigger an Accelerate fallback. Set `VIENEU_NO_ANE=1` at process startup to disable Core ML.
+- **Reference paths.** The previous implementation remains available as `./speak-onnx`. Use `./speak --reference` for the original SDK or `./speak --portable` for FP32 tables through Python. Both bypass the Rust process. Numerical differences can change the selected codes and clip length. Only built-in voices are supported.
 
-## Kiểm tra
+## Repeated requests and speculative decoding
+
+The resident process keeps audio codes for the current and previous segments in memory, up to 300 frames per segment. Switching voices stops reuse of the previous voice’s history. Speculation history stays in memory only. Run `./speak --stop` to end the process.
+
+- **Verify likely continuations.** After generating the first two codes of a frame, the runtime looks for matching prefixes in earlier frames and the voice reference. On a match, NEON processes up to four rows together using the same weights. The main model verifies each code and consumes random draws only for committed codes. On a mismatch, it keeps the corrected code, discards subsequent cached rows and resumes sequential generation. New prompts may yield few matches. Use `--no-speculate` to force sequential code generation.
+- **Overlap generation and decoding.** One thread generates codes while another runs MOSS. The queue holds at most two pending blocks to bound memory use when playback slows. Live playback from the resident process also uses a client process to forward PCM.
+- **Reuse working memory.** The runtime reuses transformer buffers, quantized matrices, attention history and MOSS scratch space. It reserves capacity before each segment. Allocation tests cover the Rust heap during frame generation and block decoding only. Text normalization, thread setup, queues, Apple libraries and connections can still allocate.
+
+## Tests
 
 ```sh
 cargo test --release --locked
@@ -62,6 +68,6 @@ HF_HUB_OFFLINE=1 .venv/bin/python tools/reference.py
 cargo test --manifest-path native/Cargo.toml --release --locked -- --include-ignored --nocapture
 ```
 
-Các phép kiểm tra so sánh Metal với NEON, đầu ra transformer với ONNX và sóng âm MOSS trên cùng chuỗi mã. Bài thử dự đoán đối chiếu cả mã và mẫu âm thanh ở ba trường hợp chạy tuần tự, lặp câu đã biết và cố tình đưa dự đoán sai. Các bài thử khác kiểm tra đầu phát chậm, ngắt giữa chừng và cấp phát Rust trong vòng lặp. Kết quả chỉ phản ánh các đầu vào đã kiểm tra. Xem [kết quả trên M4](benchmarks/m4-interleaved/README.md).
+The tests compare Metal with NEON, transformer output with ONNX and MOSS waveforms for identical code sequences. Speculation tests compare codes and audio samples across sequential generation, repeated prompts and deliberately incorrect guesses. Other tests cover slow playback, interruptions and Rust allocations in the inner loops. The results apply only to the tested inputs. See the [M4 benchmark report](benchmarks/m4-interleaved/README.md).
 
-Để thử việc nạp và dừng tiến trình, chạy `./tools/check-resident.sh` khi chưa có phiên hoạt động. Bài thử cũng xác nhận yêu cầu sai tên giọng giữ nguyên tệp đích.
+To test process startup and shutdown, run `./tools/check-resident.sh` with no active session. It also checks that a request with an invalid voice name leaves the destination file intact.

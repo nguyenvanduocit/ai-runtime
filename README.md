@@ -1,85 +1,91 @@
-![AI Runtime — Rust, Metal, NEON, CUDA. Dạng sóng của mẫu Hải Đăng dài 2,88 giây.](docs/figures/runtime.svg)
+![AI Runtime — Rust, Metal, NEON and CUDA. Waveform of the 2.88-second Hải Đăng sample.](docs/figures/runtime.svg)
 
-**Cắt 2,90 giây khỏi một lượt hỏi Clef.** Trên Mac mini M4, cùng ba câu hỏi mất **4,238 giây** khi xóa cache và **1,340 giây** khi dùng lại 674 token. Với ngữ cảnh ngắn hơn, cũng kỹ thuật ấy chỉ tiết kiệm 0,28 giây.
+**Reusing 674 tokens cut 2.90 seconds off a Clef request.** On a Mac mini M4, the same three questions took **4.238 s** with an empty cache and **1.340 s** with a cached prefix. On a shorter prompt, the same optimization saved just 0.28 s.
 
-Ba chương trình Rust chạy cục bộ cho tổng hợp tiếng Việt, nhận dạng giọng nói và trả lời câu hỏi có cấu trúc. Bên dưới là các phép đo để chọn cấu hình theo từng tác vụ.
+AI Runtime brings together three local Rust applications for Vietnamese speech synthesis, transcription and structured question answering. Which optimization pays off depends on what you run and how often you run it.
 
-| Bạn cần làm gì? | Chọn đường chạy nào? | Bằng chứng |
+| Workload | What to optimize | Measured result |
 |---|---|---|
-| [Đọc tiếng Việt liên tục](vieneu-tts/) | Giữ VieNeu trong RAM, giải mã song song | [5,12 giây tiếng nói trong 359 ms](#vieneu) |
-| [Chép lời một tệp ngắn](tinyasr/) | CPU nếu mỗi lần mở một tiến trình | [72 ms tới dòng chữ đầu](#tinyasr) |
-| [Hỏi tiếp về cùng trạng thái](clef/) | Giữ tiền tố trên GPU, chấm lại các lựa chọn | [Giảm 68,4% ở mẫu 951 token](#clef) |
+| [Generate Vietnamese speech](vieneu-tts/) | Keep VieNeu loaded and overlap generation with decoding | [5.12 s of speech in 359 ms](#vieneu) |
+| [Transcribe one short file](tinyasr/) | Run on CPU when launching a fresh process | [72 ms to the first line](#tinyasr) |
+| [Ask follow-up questions](clef/) | Keep the shared prefix on the GPU and rescore the choices | [68.4% less time on a 951-token prompt](#clef) |
 
-**Máy thử** · Mac mini M4 · 16 GiB · macOS 26.5.2 · bản release · trung vị. [Chạy thử](#chạy-trên-apple-silicon) · [Dữ liệu và cách đo](docs/) · [Mã CUDA cho Windows](#cuda)
+**Test system** · Mac mini M4 · 16 GiB · macOS 26.5.2 · Release builds · Median times
+
+[Run on Apple Silicon](#run-on-apple-silicon) · [Data and methodology](docs/) · [Windows CUDA dispatch](#cuda)
 
 <a id="vieneu"></a>
 
-## 01 · VieNeu TTS — 80 ms tới khối đầu, 359 ms tới cuối câu
+## 01 · VieNeu TTS — 80 ms to first audio, 359 ms to finish
 
 > Xin chào, mình là Hải Đăng. Bạn đang nghe bản thử nghiệm mới, được tạo trực tiếp trên máy Mac mini.
 
-![Câu vừa, cùng văn bản. Rust hoàn tất trong 359 ms so với 591 ms của ONNX gốc. RSS đỉnh lần lượt là 306 MiB và 896 MiB.](docs/figures/tts.svg)
+![For the medium prompt, Rust finished in 359 ms with 306 MiB peak RSS. Baseline ONNX took 591 ms with 896 MiB peak RSS.](docs/figures/tts.svg)
 
-**Lợi thế lớn nhất nằm ở phần còn lại của câu.** ONNX gốc trả khối đầu sau 76 ms, sớm hơn Rust 4 ms. Rust hoàn tất sớm hơn khoảng 231 ms (359,4 so với 590,7 ms) và dùng ít hơn khoảng 66% RAM đỉnh. Hai bản trả khối đầu dài khác nhau, lần lượt 320 và 160 ms âm thanh. ONNX tạo 4,96 giây âm thanh. Rust tạo 5,12 giây, tương đương **14,2 lần tốc độ phát**.
+**Most of the gain came after the first audio block.** Baseline ONNX delivered its first block in 76 ms, 4 ms ahead of Rust. Rust finished the sentence **231 ms sooner** (359.4 vs. 590.7 ms) with **66% lower peak resident memory**.
 
-![Luồng sinh mã gửi tối đa hai khối chờ sang luồng giải mã MOSS, xuất PCM 48 kHz.](docs/figures/pipeline.svg)
+The first blocks also differed in size. ONNX returned 320 ms of audio and generated 4.96 s in total. Rust returned 160 ms and generated 5.12 s at **14.2× real time**.
 
-- **Lúc bắt đầu**, [hàng đợi](vieneu-tts/native/src/pipeline.rs) gửi ngay khi đủ hai khung. Từ khối sau, MOSS nhận tối đa sáu khung mỗi lần. Trong lúc giải mã, luồng còn lại sinh mã cho khối kế tiếp.
-- **Khi lặp nguyên câu**, [bộ dự đoán](vieneu-tts/native/src/draft.rs) chỉ đề xuất khi hai mã đầu trùng với lịch sử hoặc mẫu giọng. Mô hình chính kiểm tra tối đa bốn hàng một lượt. Nếu sai, nó giữ mã vừa sửa và bỏ phần dự đoán phía sau. Cùng câu trên, cùng seed, bật dự đoán giảm thời gian từ 357 xuống 326 ms.
-- **Khi cần phản hồi dưới 100 ms**, chỉ 9/15 lượt đổi câu đạt mốc này. Lượt chậm nhất mất 217 ms. Đo tại socket nội bộ, chưa gồm mạng và loa.
+![One thread generates audio codes while a second decodes them to 48 kHz PCM with MOSS. The queue holds up to two blocks.](docs/figures/pipeline.svg)
 
-[Phân bố 15 lượt](vieneu-tts/README.md#độ-trễ-khối-đầu) · [105 lượt đo và 5 lần khởi động](vieneu-tts/benchmarks/m4-interleaved/) · [Kernel INT8](kernels/quantization/vieneu.rs)
+- **Deliver the first block early.** The [pipeline](vieneu-tts/native/src/pipeline.rs) sends the first block as soon as two frames are ready. MOSS then takes up to six frames per block while the other thread generates the next set of codes.
+- **Exploit repetition.** Once the first two codes match an earlier frame or a voice reference, the [draft generator](vieneu-tts/native/src/draft.rs) proposes the next codes. The main model checks up to four rows at once. On a mismatch, it keeps the corrected code and discards the remaining guesses. Repeating the sentence above with the same seed took **326 ms** with speculation enabled and **357 ms** with it disabled.
+- **Check the latency budget.** When the prompt changed between requests, only **9 of 15** runs delivered the first block in under 100 ms. The slowest took 217 ms. Timing ended at the local socket, before network transfer or playback.
+
+[All 15 first-block times](vieneu-tts/README.md#first-block-latency) · [105 runs and 5 startups](vieneu-tts/benchmarks/m4-interleaved/) · [INT8 kernel](kernels/quantization/vieneu.rs)
 
 <a id="tinyasr"></a>
 
-## 02 · TinyASR — chọn CPU cho một tệp, ANE cho cả loạt
+## 02 · TinyASR — CPU for one file, Neural Engine for a batch
 
-![Trên M4, CPU mất 72,1 ms từ khởi động tới dòng đầu. Khi đã nạp, cấu hình ANE nhận dạng cặp WAV trong 68,8 ms.](docs/figures/asr.svg)
+![On M4, CPU took 72.1 ms from launch to first text. With the model loaded, the ANE configuration transcribed both WAVs in 68.8 ms.](docs/figures/asr.svg)
 
-**Nếu chạy CLI một lần để chép lời mẫu Mai Anh 3,28 giây**, CPU trả văn bản sau 72,1 ms. Riêng bước nạp mô hình ở cấu hình ANE đã mất 91,6 ms.
+**One CLI invocation, one file.** For the 3.28 s Mai Anh clip, CPU returned the first line in **72.1 ms**. Loading the model alone took 91.6 ms with the Apple Neural Engine (ANE) configuration.
 
-**Nếu giữ tiến trình và đọc nhiều tệp**, cấu hình ANE xử lý cặp Mai Anh + Hải Đăng dài 6,16 giây trong 68,8 ms, giảm 14,3% thời gian so với CPU. Core ML chỉ chạy [phần đầu Zapformer](kernels/convolution/tinyasr.py). Phần còn lại của encoder, phát hiện giọng nói và giải mã vẫn chạy trên CPU.
+**Many files, one process.** With the model loaded, the ANE configuration transcribed 6.16 s of audio across the Mai Anh and Hải Đăng clips in **68.8 ms**, 14.3% less time than CPU. Core ML handles only the [Zapformer front end](kernels/convolution/tinyasr.py). The remaining encoder layers, voice activity detection and decoding run on CPU.
 
-Hai cột đo hai công việc khác nhau. So các thiết bị **trong cùng một cột**. Cả hai tệp dùng giọng tổng hợp. Mỗi cấu hình dùng bốn luồng CPU và beam 4. Bộ đo kiểm tra từng bản chép lời, bỏ qua dấu câu và chữ hoa.
+Compare devices **within each column**. The two columns measure different tasks. Both clips use synthetic speech. Each configuration uses four CPU threads and a beam width of four. The benchmark checks each transcript against the source text, ignoring punctuation and case.
 
-[Hai WAV đầu vào](tinyasr/examples/) · [Mã đóng gói INT4 cho SDOT](kernels/quantization/tinyasr.rs) · [Dữ liệu từng lượt](docs/data/tinyasr.json)
+[Input WAVs](tinyasr/examples/) · [INT4 packing for SDOT](kernels/quantization/tinyasr.rs) · [Per-run results](docs/data/tinyasr.json)
 
 <a id="clef"></a>
 
-## 03 · Clef — giữ nguyên căn phòng, đổi câu hỏi
+## 03 · Clef — same room, new questions
 
-Lượt đầu hỏi đèn có bật không. Lượt đo hỏi cùng lúc phòng đang ở trạng thái nào, sáng bao nhiêu và có ai ở đó không. Clef chấm trực tiếp các lựa chọn, sinh **0 token đầu ra**.
+The first request asks whether the light is on. The timed follow-up asks three questions at once about the room’s state, brightness and occupancy. Clef scores the choices directly and generates **zero output tokens**.
 
-![Xóa cache và dùng lại tiền tố. Độ trễ giảm 17,5% với 327 token và 68,4% với 951 token.](docs/figures/clef.svg)
+![Reusing the prefix cut server latency by 17.5% on the 327-token prompt and 68.4% on the 951-token prompt.](docs/figures/clef.svg)
 
-Vì sao hai thanh xanh gần bằng nhau? Sau khi khôi phục [trạng thái đã lưu](clef/src/clef.rs#L765-L838), cả hai lượt đều còn **277 token** phải tính. Clef tính lại bốn token cuối phần mô tả vì văn bản nối thêm có thể làm thay đổi cách tách token.
+Why are the teal bars almost identical? Restoring the [cached state](clef/src/clef.rs#L765-L838) leaves exactly **277 tokens** to process in both cases. Clef recomputes the last four tokens of the description because appending text can change tokenization at the boundary.
 
-Mẫu dài lặp một câu mô tả bàn ghế 78 lần để cô lập ảnh hưởng của độ dài. Mỗi trường hợp có sáu cặp đo trên Metal. Kết quả trả lời trùng nhau sau khi xóa và khi dùng lại cache. Thời gian chỉ tính lượt hỏi tiếp theo, chưa gồm lượt tạo cache.
+The long prompt repeats a sentence about furniture 78 times to isolate the effect of context length. Each case includes six paired runs on Metal. The answers matched across both cache conditions. The timings cover only the follow-up request and exclude the request that primed the cache.
 
-[Đầu vào và số đo](docs/data/clef.json) · [Mã kiểm chứng](docs/bench_clef.py) · [HTTP API](server/clef.rs)
+[Inputs and timings](docs/data/clef.json) · [Benchmark script](docs/bench_clef.py) · [HTTP API](server/clef.rs)
 
 <a id="cuda"></a>
 
-### Điểm chuyển trên NVIDIA CUDA
+### Where Clef switches kernels on NVIDIA GPUs
 
-Ở một phép chiếu 4-bit hợp lệ của Clef, chỉ cần tăng từ **128 lên 129 hàng** là đường tính có thể thay đổi. Đây là [điều kiện trong mã CUDA](clef/src/qwen35/cuda.rs), chưa có số đo NVIDIA trong báo cáo M4.
+For a valid 4-bit projection, increasing the input from **128 to 129 rows** can change which kernel runs. The diagram follows the [CUDA dispatch code](clef/src/qwen35/cuda.rs). The M4 benchmarks contain no NVIDIA timings.
 
 ```mermaid
 flowchart LR
-    A["Ma trận đầu vào<br/>m hàng, k cột"] --> B{"m ≤ 128 và n chia hết cho 64?"}
-    B -->|Có| C["u4_gemm<br/>Giải nén từng nhóm 64 trọng số"]
-    C --> D["Tensor Core<br/>Tích lũy FP32"]
-    B -->|Không| E["Giải nén cả ma trận<br/>một lần cho đoạn này"]
-    E --> F["cuBLAS<br/>Tích lũy FP32"]
+    A["Input matrix<br/>m rows, k columns"] --> B{"m ≤ 128 and n divisible by 64?"}
+    B -->|Yes| C["u4_gemm<br/>Unpack 64 weights at a time"]
+    C --> D["Tensor Cores<br/>FP32 accumulation"]
+    B -->|No| E["Unpack the full matrix<br/>once per chunk"]
+    E --> F["cuBLAS<br/>FP32 accumulation"]
 ```
 
-Ở đây `k` phải chia hết cho 64 và `n` là số đầu ra. Ví dụ, phép chiếu 32 đầu ra luôn đi qua cuBLAS, kể cả với một hàng. [Kernel CUDA](kernels/quantization/clef.cuh) · [Hướng dẫn build trên Windows](clef/README.md#chạy-trên-windows-với-nvidia)
+Here `k` must be divisible by 64 and `n` is the output width. A projection with 32 outputs always uses cuBLAS, even for a single row.
 
-## Chạy trên Apple Silicon
+[CUDA kernel](kernels/quantization/clef.cuh) · [Windows build instructions](clef/README.md#windows-with-nvidia)
 
-Cần Rust, Xcode Command Line Tools, Python 3, uv và curl. Clone toàn bộ repo để giữ đường dẫn giữa các thư mục. Các lệnh dưới đây chạy từ thư mục gốc. Chỉ cần cài thành phần muốn dùng. Lần cài đầu cần mạng. Trọng số, thư mục build và môi trường Python được giữ trên máy.
+## Run on Apple Silicon
 
-### Tạo tiếng nói rồi nhận dạng lại
+Install Rust, Xcode Command Line Tools, Python 3, uv and curl. Clone the full repository and run these commands from its root. You can install each application independently. Initial setup requires internet access. Model weights, build artifacts and Python environments stay local.
+
+### Generate speech and transcribe it
 
 ```sh
 ./vieneu-tts/setup.sh
@@ -88,11 +94,11 @@ Cần Rust, Xcode Command Line Tools, Python 3, uv và curl. Clone toàn bộ re
 ./tinyasr/target/release/clef-asr --text chao.wav
 ```
 
-Dùng `./vieneu-tts/speak --start` để giữ mô hình trong RAM giữa các lượt đọc và `./vieneu-tts/speak --stop` để dừng. Lệnh `./tinyasr/build-apple.sh` chuẩn bị thêm phần đầu của bộ nhận dạng cho Metal và Neural Engine.
+Run `./vieneu-tts/speak --start` to keep the model in memory between requests and `./vieneu-tts/speak --stop` to unload it. Run `./tinyasr/build-apple.sh` to enable the Metal and Neural Engine options for the ASR front end.
 
-### Chạy máy chủ Clef
+### Start the Clef server
 
-Trên macOS 26 trở lên, dùng Hugging Face CLI để tải [checkpoint MLX 4-bit](https://huggingface.co/mlx-community/clef-flash-4bit) khoảng 6,2 GB. Có thể bỏ qua bước tải nếu đã có checkpoint trong `clef/model/`.
+On macOS 26 or later, use the Hugging Face CLI to download the [4-bit MLX checkpoint](https://huggingface.co/mlx-community/clef-flash) (about 6.2 GB). Skip the download if you already have the checkpoint in `clef/model/`.
 
 ```sh
 hf download mlx-community/clef-flash-4bit --revision b5adbe2c3a95200d4bf04a0727c8ec457157d5e1 --local-dir clef/model
@@ -100,10 +106,10 @@ cargo build --manifest-path clef/Cargo.toml --release --locked
 ./clef/target/release/clef clef/model
 ```
 
-[Xem mẫu JSON và hướng dẫn Windows CUDA](clef/README.md). Mã máy chủ trong [server/clef.rs](server/clef.rs) chỉ phục vụ Clef. TinyASR và VieNeu có thể chạy độc lập.
+See the [JSON example and Windows CUDA setup](clef/README.md). The [HTTP server](server/clef.rs) serves Clef only. TinyASR and VieNeu run independently.
 
 <details>
-<summary>Cấu trúc mã nguồn</summary>
+<summary>Repository layout</summary>
 
 ```text
 ai-runtime/
@@ -122,12 +128,12 @@ ai-runtime/
 └── server/
 ```
 
-Mỗi ứng dụng có Cargo manifest, tệp khóa và thư mục build riêng. Hãy clone cả repo để các đường dẫn đến mã ở `gpu-core/`, `kernels/` và `server/` được giữ nguyên.
+Each application has its own Cargo manifest, lockfile and build directory. Keep the directory layout intact so relative paths to `gpu-core/`, `kernels/` and `server/` resolve correctly.
 
 </details>
 
-## Mã nguồn và giấy phép
+## Sources and licenses
 
-- Clef kế thừa mã từ [inferrax](https://github.com/erfanzar/inferrax). [Giấy phép MIT](clef/LICENSE) đi kèm cả phần mã Clef đã chuyển sang các thư mục chung.
-- TinyASR tải bản upstream theo commit và kiểm tra SHA-256 trước khi áp dụng [bản vá](tinyasr/accelerate.patch). Xem [giấy phép upstream](tinyasr/LICENSE.upstream).
-- [VieNeu](vieneu-tts/models.json) và các thành phần liên quan có phiên bản trọng số riêng. Xem tài liệu của từng dự án trước khi phân phối mô hình.
+- Clef derives from [inferrax](https://github.com/erfanzar/inferrax). Its [MIT license](clef/LICENSE) also covers Clef code moved into the shared directories.
+- TinyASR downloads a pinned upstream commit and verifies SHA-256 checksums before applying the [patch](tinyasr/accelerate.patch). See the [upstream license](tinyasr/LICENSE.upstream).
+- [VieNeu and its dependencies](vieneu-tts/models.json) use separately versioned weights. Check each project’s terms before redistributing models.

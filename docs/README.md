@@ -1,48 +1,57 @@
-# Đo lại trên Mac mini M4
+# Reproduce the Mac mini M4 benchmarks
 
-Máy thử có 16 GiB RAM và chạy macOS 26.5.2. Các bảng dùng trung vị. Dữ liệu VieNeu được ghi trước khi chuyển mã vào repo này. TinyASR và Clef được đo lại từ commit `8f44335`. Chạy từng bài riêng để hạn chế cạnh tranh CPU và GPU.
+The test machine had 16 GiB of memory and ran macOS 26.5.2. Tables report medians unless otherwise noted. The VieNeu measurements predate the move to this repository. TinyASR and Clef were benchmarked at commit `8f44335`. Run each benchmark separately to limit CPU and GPU contention.
 
 ## VieNeu
 
-[CSV gốc](../vieneu-tts/benchmarks/m4-interleaved/raw.csv) · [Trung vị](../vieneu-tts/benchmarks/m4-interleaved/medians.csv) · [Văn bản và cấu hình](../vieneu-tts/benchmarks/m4-interleaved/run.json)
+[Raw CSV](../vieneu-tts/benchmarks/m4-interleaved/raw.csv) · [Medians](../vieneu-tts/benchmarks/m4-interleaved/medians.csv) · [Prompts and configuration](../vieneu-tts/benchmarks/m4-interleaved/run.json)
 
-Biểu đồ so sánh các dòng `fresh,medium`. Mô hình đã nạp và câu trước khác câu đang đo. Mỗi cấu hình có năm lượt. Tính thời gian từ lúc kết nối socket Unix đến khi nhận đủ khối PCM đầu tiên, rồi đến gói kết thúc. RSS đỉnh là giá trị của tiến trình trong toàn đợt. Dữ liệu không bao gồm ghi tệp, truyền qua mạng hoặc phát loa.
+The chart compares the `fresh,medium` rows. Here `fresh` means the prompt changed since the previous request. The model was already in memory. Each configuration ran five times. Timing starts at the Unix socket connection and records two milestones, receipt of the first complete PCM block and receipt of the end packet. Peak RSS covers the process’s entire run. File writes, network transfer and playback are excluded.
 
-So sánh dự đoán trước dùng riêng hai chế độ `repeat` và `repeat_off`, cùng câu, giọng và seed. Phép so sánh Rust trước và sau bao gồm nhiều thay đổi cùng lúc nên không thể quy toàn bộ mức tăng tốc cho một kernel. [Cách chạy lại và hạn chế của bản đối chứng](../vieneu-tts/benchmarks/m4-interleaved/README.md).
+The speculation comparison uses `repeat` and `repeat_off` with the same text, voice and seed. Several optimizations landed between the two Rust builds, so the measurements cannot isolate the contribution of a single kernel.
+
+[Reproduction steps and baseline limitations](../vieneu-tts/benchmarks/m4-interleaved/README.md)
 
 ## TinyASR
 
-[JSON gốc](data/tinyasr.json) · [Bộ đo](../tinyasr/benchmark.py) · [WAV](../tinyasr/examples/)
+[Raw JSON](data/tinyasr.json) · [Benchmark script](../tinyasr/benchmark.py) · [Input WAVs](../tinyasr/examples/)
 
-Mỗi cấu hình chạy sáu vòng, đổi thứ tự CPU, Metal và ANE qua các vòng, bốn luồng và beam 4. Mỗi vòng mở một tiến trình mới. `first` đo từ lúc mở tiến trình đến dòng kết quả đầu tiên cho Mai Anh qua FIFO. Sau hai tệp đầu, `warm` đo năm cặp Mai Anh + Hải Đăng liên tiếp. Đơn vị gốc là giây. Mỗi thiết bị có 6 mẫu `first` và 30 mẫu `warm`.
+Each device configuration ran six rounds with four threads and a beam width of four. The script rotates the CPU, Metal and ANE order between rounds and starts a new process for each configuration in each round. Raw times are in seconds.
 
-Core ML báo thiết bị ưu tiên cho bảy phép tích chập của phần đầu Zapformer. Bộ đo loại lượt có cảnh báo chuyển về CPU và đối chiếu văn bản với câu gốc. Không dùng phép thử này để suy ra độ chính xác ngoài hai giọng tổng hợp. Các lượt `stream` trong JSON đưa PCM vào nhanh nhất có thể, không giả lập tốc độ nói.
+| Metric | Timed work | Samples per device |
+|---|---|---:|
+| `first` | Process launch to the first result line for Mai Anh via FIFO | 6 |
+| `warm` | One Mai Anh + Hải Đăng pair, repeated five times per round after the first two files | 30 |
+
+Core ML reports its preferred device for the seven convolutions in the Zapformer front end. The script rejects runs with CPU fallback warnings and checks transcripts against the original text. These checks cover only two synthetic voices. The `stream` runs in the JSON feed PCM as fast as possible, so their timing differs from live speech.
 
 ```sh
 ./tinyasr/build-apple.sh
 python3 tinyasr/benchmark.py
 ```
 
-Kết quả mới nằm trong `tinyasr/target/benchmark.json`. Để vẽ lại bằng số liệu mới, thay `docs/data/tinyasr.json` bằng tệp này sau khi kiểm tra.
+The script writes `tinyasr/target/benchmark.json`. To plot a new run, review that file and copy it to `docs/data/tinyasr.json`.
 
 ## Clef
 
-[Đầu vào và số đo](data/clef.json) · [Bộ đo](bench_clef.py) · [Cơ chế lưu tiền tố](../clef/src/clef.rs)
+[Inputs and timings](data/clef.json) · [Benchmark script](bench_clef.py) · [Prefix cache](../clef/src/clef.rs)
 
-Chạy bản release với checkpoint MLX 4-bit và Metal trên một cổng loopback tạm. Mỗi độ dài có một lượt làm nóng rồi sáu cặp phép đo. Trong mỗi cặp, hai nhánh nhận cùng một yêu cầu đích gồm ba câu hỏi. Thứ tự hai nhánh đảo sau mỗi cặp.
+The script starts a release build on a temporary loopback port with Metal and the 4-bit MLX checkpoint. Each context length gets one warm-up and six paired measurements. Both sides of each pair receive the same three-question target request. The script alternates their order between pairs.
 
-1. **Xóa cache** bằng `POST /v1/cache/clear`, rồi gửi ngay yêu cầu đích.
-2. **Dùng lại tiền tố** bằng cách xóa cache, hỏi đèn có bật hay không, sau đó gửi yêu cầu đích với cùng `state`.
+1. **Cache cleared.** Call `POST /v1/cache/clear` and immediately send the target request.
+2. **Prefix reused.** Clear the cache, ask whether the light is on, then send the target request with the same `state`.
 
-Chỉ lấy `usage.latency_ms` của yêu cầu đích. Phép đo bao gồm phân tích JSON, tách token và suy luận, loại thời gian khởi động máy chủ, xếp hàng, truyền HTTP và câu hỏi tạo cache. Script kiểm tra số token dùng lại, số token đầu ra bằng 0 và toàn bộ trường `answers` trùng nhau. Mẫu dài là văn bản tổng hợp có chủ đích, không có ảnh.
+Only `usage.latency_ms` from the target request counts. This includes JSON parsing, tokenization and inference. It excludes server startup, queueing, HTTP transfer and the priming request. The script checks the number of reused tokens, verifies zero output tokens and compares the entire `answers` field. The long context is synthetic text with no images.
 
-Sau khi [tải checkpoint](../README.md#chạy-máy-chủ-clef), chạy từ thư mục gốc. Lệnh thứ hai ghi lại `docs/data/clef.json`.
+After [downloading the checkpoint](../README.md#start-the-clef-server), run these commands from the repository root. The second command overwrites `docs/data/clef.json`.
 
 ```sh
 cargo build --release --locked --manifest-path clef/Cargo.toml
 python3 docs/bench_clef.py
 ```
 
-## Vẽ biểu đồ
+## Regenerate the figures
 
-Chạy `python3 docs/figures.py` với Python 3.10 trở lên. Script chỉ dùng thư viện chuẩn, đọc các tệp kết quả và tạo SVG trong `docs/figures/`. Dạng sóng đầu trang lấy từ biên độ cực đại và cực tiểu của 116 khoảng liên tiếp trong `tinyasr/examples/hai-dang.wav`. Sơ đồ luồng VieNeu mô tả thứ tự xử lý, chiều rộng các khối không biểu diễn thời gian.
+Run `python3 docs/figures.py` with Python 3.10 or later. The script uses only the standard library, reads the recorded results and writes SVGs to `docs/figures/`.
+
+The banner plots the minimum and maximum amplitudes of 116 consecutive intervals in `tinyasr/examples/hai-dang.wav`. The VieNeu pipeline diagram shows processing order. Box widths carry no timing information.

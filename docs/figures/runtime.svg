@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="238" viewBox="0 0 1000 238" role="img">
-<title>AI Runtime · tín hiệu từ mẫu Hải Đăng của TinyASR</title>
+<title>AI Runtime · waveform from the TinyASR Hải Đăng sample</title>
 <rect x="0.0" y="0.0" width="1000.0" height="238.0" rx="16" fill="#0c1b29"/>
 <text x="40.0" y="50" font-family="Consolas, Menlo, monospace" font-size="16" font-weight="700" text-anchor="start" fill="#53efd0">RUST   /   METAL   /   NEON   /   CUDA</text>
 <text x="36.0" y="139" font-family="Arial, Helvetica, sans-serif" font-size="76" font-weight="700" text-anchor="start" fill="#f6f9fb">AI Runtime</text>
@@ -131,5 +131,5 @@
 <rect x="952.0" y="102.6" width="2.6" height="2.0" rx="1" fill="#53efd0"/>
 <rect x="956.0" y="102.6" width="2.6" height="2.0" rx="1" fill="#53efd0"/>
 <text x="496.0" y="204" font-family="Consolas, Menlo, monospace" font-size="16" font-weight="400" text-anchor="start" fill="#b4c9d9">HẢI ĐĂNG  /  PCM 48 kHz</text>
-<text x="960.0" y="204" font-family="Consolas, Menlo, monospace" font-size="16" font-weight="700" text-anchor="end" fill="#53efd0">2,88 s</text>
+<text x="960.0" y="204" font-family="Consolas, Menlo, monospace" font-size="16" font-weight="700" text-anchor="end" fill="#53efd0">2.88 s</text>
 </svg>

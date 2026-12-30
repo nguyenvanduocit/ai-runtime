@@ -1,44 +1,52 @@
-# VieNeu v3 Turbo trên Mac mini M4, 16 GiB
+# VieNeu v3 Turbo on a Mac mini M4 with 16 GiB
 
-Đo ngày 30/12/2026 trên macOS 26.5.2, giọng Hải Đăng, seed 42. Dữ liệu chính gồm 105 lượt đọc sau khi nạp mô hình, mỗi điều kiện và độ dài có 5 lượt. Có thêm 5 lần khởi động tiến trình mới. Các phiên bản được nạp riêng, lần lượt nhận yêu cầu và đổi thứ tự qua các vòng. Không phát qua loa.
+Measured on December 30, 2026, with macOS 26.5.2, the Hải Đăng voice and seed 42. The main dataset contains 105 requests with models already loaded, five per condition and prompt length. A separate test measured five fresh process launches. Each implementation ran in its own process. Requests ran one at a time, with the order rotated between rounds. Speaker playback was disabled.
 
-## Bản Rust hiện tại
+## Current Rust build
 
-Mỗi dòng là trung vị 5 lần đọc khi câu trước khác câu đang đo. Cột chậm nhất là giá trị lớn nhất trong 5 lần chờ khối đầu.
+The tables round values from [medians.csv](medians.csv). Each median covers five runs where the previous prompt differed from the timed prompt. The slowest first block is the maximum of those five first-block times.
 
-| Mẫu | Âm thanh | Khối đầu | Chậm nhất | Xong cả câu | Tốc độ | Số lõi CPU tương đương |
+| Prompt | Audio | First block | Slowest first block | Full clip | Throughput | CPU core equivalents |
 |---|---:|---:|---:|---:|---:|---:|
-| Ngắn | 1,68 s | 61 ms | 91 ms | 143 ms | 11,79× | 1,78 |
-| Vừa | 5,12 s | 80 ms | 210 ms | 359 ms | 14,25× | 2,19 |
-| Dài | 9,28 s | 105 ms | 217 ms | 630 ms | 14,72× | 2,31 |
+| Short | 1.68 s | 61 ms | 91 ms | 143 ms | 11.79× | 1.78 |
+| Medium | 5.12 s | 80 ms | 210 ms | 359 ms | 14.25× | 2.19 |
+| Long | 9.28 s | 105 ms | 217 ms | 630 ms | 14.72× | 2.31 |
 
-Khối đầu về trước 100 ms ở 9/15 lượt. Khi khởi động tiến trình mới, trung vị từ lúc khởi chạy đến khối đầu của câu vừa là 426 ms, khoảng 409–969 ms. Hệ điều hành có thể giữ bộ nhớ đệm tệp giữa các lần chạy.
+The first block arrived in under 100 ms in 9 of 15 runs. Starting a new process for the medium prompt took a median of 426 ms from launch to first block, with a range of 409–969 ms. The OS may cache files between launches.
 
-## So sánh trên câu vừa
+## Same medium prompt across five configurations
 
-| Phiên bản | Âm thanh | Khối đầu | Xong cả câu | Tốc độ | RSS đỉnh của tiến trình trong cả đợt |
+| Implementation | Audio | First block | Full clip | Throughput | Peak process RSS |
 |---|---:|---:|---:|---:|---:|
-| Rust hiện tại | 5,12 s | 80 ms | 359 ms | 14,25× | 306 MiB |
-| Rust trước đợt tối ưu gần nhất | 5,12 s | 82 ms | 480 ms | 10,67× | 325 MiB |
-| Rust hiện tại tắt Core ML cho MOSS | 5,12 s | 81 ms | 371 ms | 13,79× | 299 MiB |
-| Python và ONNX gốc | 4,96 s | 76 ms | 591 ms | 8,40× | 896 MiB |
-| Python và ONNX đã tối ưu, lấy mẫu Rust | 4,96 s | 80 ms | 560 ms | 8,86× | 913 MiB |
+| Current Rust | 5.12 s | 80 ms | 359 ms | 14.25× | 306 MiB |
+| Previous Rust | 5.12 s | 82 ms | 480 ms | 10.67× | 325 MiB |
+| Current Rust with Core ML disabled for MOSS | 5.12 s | 81 ms | 371 ms | 13.79× | 299 MiB |
+| Python + baseline ONNX | 4.96 s | 76 ms | 591 ms | 8.40× | 896 MiB |
+| Python + tuned ONNX with Rust sampling | 4.96 s | 80 ms | 560 ms | 8.86× | 913 MiB |
 
-Tốc độ là số giây âm thanh trên một giây xử lý. Trên câu vừa, bản Rust mới đạt 1,34 lần thông lượng bản Rust trước và 1,70 lần bản ONNX gốc. Thời gian xử lý cùng văn bản giảm tương ứng khoảng 25% và 39%. ONNX trả khối đầu 320 ms âm thanh, Rust trả 160 ms. Các bản ONNX sinh câu có độ dài khác Rust, nên cần phân biệt thông lượng với thời gian xử lý cùng văn bản. Chênh lệch nhỏ khi tắt Core ML chưa đủ để khẳng định lợi ích ổn định của Neural Engine.
+Throughput measures seconds of audio generated per second of processing. On this prompt, the current Rust build delivered **1.34× the throughput of the previous Rust build** and **1.70× the throughput of baseline ONNX**. Processing the same text took about 25% and 39% less time, respectively.
 
-Khi đọc lại nguyên câu vừa cùng seed, bật dự đoán trước mất 326 ms so với 357 ms khi tắt, giảm 8,5%. Câu dài lặp lại đạt 16,17×. Mã kiểm tra PCM của bản Rust trước, bản mới và chế độ tắt dự đoán trùng nhau theo từng văn bản. Kết quả này chỉ áp dụng cho ba đầu vào thử.
+The ONNX implementations produced shorter clips than Rust. Their first blocks contained 320 ms of audio, compared with 160 ms for Rust. These differences matter when comparing throughput, first-block latency and total time. The small change with Core ML disabled is insufficient to establish a consistent Neural Engine benefit.
 
-## Phương pháp
+Repeating the medium prompt with the same seed took **326 ms with speculation enabled** and **357 ms with it disabled**, an 8.5% reduction. The repeated long prompt reached 16.17× real time. For each of the three test prompts, PCM checksums matched across the previous Rust build, the current build and the current build with speculation disabled.
 
-Đo từ lúc kết nối socket Unix nội bộ đến khi nhận đầy đủ khối PCM đầu tiên và đến gói báo hoàn tất. Bao gồm xử lý văn bản và chuyển PCM mono 48 kHz 16 bit. Không gồm quá trình khởi động ứng dụng khách, ghi WAV, đường truyền Cove, bộ đệm phát hay loa. CPU tính theo thời gian CPU của tiến trình chia cho thời gian thực. RSS lấy từ wait4 của từng tiến trình trên macOS, không cộng các dịch vụ hệ thống.
+## Measurement method
 
-Dữ liệu chi tiết nằm trong raw.csv, medians.csv, run.json và startups.json. Thư mục m4 chứa lần đo ban đầu theo từng phiên bản. Trong lần đó Clef ASR bắt đầu dùng nhiều CPU giữa chừng nên không dùng bộ số liệu đó để xếp hạng. Lần đo xen kẽ vẫn chịu ảnh hưởng của các tác vụ nền trên máy.
+Timing starts at the local Unix socket connection. The two endpoints are receipt of the first complete PCM block and receipt of the completion packet. The measurements include text processing and transfer of mono 48 kHz, 16-bit PCM. They exclude client startup, WAV writes, Cove transport, playback buffering and speakers.
 
-Chạy lại từ thư mục dự án, lưu riêng vào thư mục mới để giữ kết quả ban đầu.
+CPU core equivalents equal process CPU time divided by wall time. Peak resident set size (RSS) comes from macOS `wait4` for each process over its entire run and excludes system services.
+
+[Raw requests](raw.csv) · [Medians](medians.csv) · [Run configuration](run.json) · [Startup measurements](startups.json)
+
+The [initial measurements](../m4/) ran one implementation at a time. Clef ASR began consuming substantial CPU midway through that test, so the comparisons above use the interleaved run. Background activity can still affect the interleaved results.
+
+## Reproduce the run
+
+Run these commands from `vieneu-tts/`. Use a new output directory to preserve the original results.
 
 ```sh
 .venv/bin/python tools/benchmark.py --out benchmarks/recheck
 .venv/bin/python tools/benchmark.py --startups 5 --out benchmarks/recheck
 ```
 
-Kết quả đã lưu bao gồm bản Rust trước. Để đo lại cả bản đó, cần tệp `native/target/release/before-stream` và thêm `--engines current previous no_ane onnx onnx_turbo` vào lệnh đầu.
+The archived results include the previous Rust build. To include it in a new run, place its binary at `native/target/release/before-stream` and add `--engines current previous no_ane onnx onnx_turbo` to the first command.

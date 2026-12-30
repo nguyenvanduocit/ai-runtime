@@ -1,29 +1,29 @@
 # Clef
 
-![Clef trên M4. Khi dùng lại 674 trong 951 token, thời gian phía máy chủ giảm từ 4,238 xuống 1,340 giây.](../docs/figures/clef.svg)
+![Clef on M4. Reusing 674 of 951 tokens reduced server latency from 4.238 to 1.340 seconds.](../docs/figures/clef.svg)
 
-**Khi đổi câu hỏi, giữ nguyên phần mô tả chung ở đầu `state`.** Clef giữ trạng thái của yêu cầu gần nhất. Nếu có ảnh, nội dung và vị trí ảnh cũng phải khớp. Trong phản hồi, xem `usage.cached_tokens` để biết số token được dùng lại và `usage.latency_ms` để biết thời gian xử lý trên máy chủ. Dùng `POST /v1/cache/clear` để xóa trạng thái giữa hai phép đo.
+**When the questions change, keep the shared description at the start of `state`.** Clef caches the most recent request. Image content and placement must also match for reuse. Check `usage.cached_tokens` for the number of reused tokens and `usage.latency_ms` for server processing time. Call `POST /v1/cache/clear` to reset the cache between measurements.
 
-[Quy trình đo trên Metal](../docs/README.md#clef) · [Dữ liệu 12 cặp yêu cầu](../docs/data/clef.json) · [Điều kiện chọn kernel CUDA](../README.md#cuda)
+[Metal benchmark method](../docs/README.md#clef) · [12 paired requests](../docs/data/clef.json) · [CUDA kernel selection](../README.md#cuda)
 
-Clef chạy mô hình **clef-flash** bản MLX 4-bit. Mô hình nhận trạng thái, ảnh và câu hỏi, rồi trả về các lựa chọn kèm độ chắc chắn. Cùng một thư mục trọng số dùng được cho cả hai nền tảng.
+Clef runs the 4-bit MLX version of **clef-flash**. It takes a state description, optional images and questions, then scores the possible answers and reports confidence. Both platforms use the same weights directory.
 
-Để chuyển giọng nói tiếng Việt thành văn bản trên Apple Silicon, xem [TinyASR và VieNeu](../tinyasr/README.md). Công cụ này chạy độc lập khi Clef tắt.
+For Vietnamese speech recognition, see [TinyASR and its VieNeu integration](../tinyasr/README.md). It runs independently of Clef.
 
-## Chạy trên Mac
+## macOS
 
-Dùng Apple Silicon và macOS 26 trở lên. Phần tính toán nặng chạy trên GPU qua Metal.
+Use Apple Silicon with macOS 26 or later. Metal runs the compute-intensive operations on the GPU. [Download the checkpoint](../README.md#start-the-clef-server) first, then run these commands from `clef/`.
 
 ```sh
 cargo build --release --locked
 target/release/clef model
 ```
 
-## Chạy trên Windows với NVIDIA
+## Windows with NVIDIA
 
-Bản Windows x64 dùng GPU số 0. Đã thử trên RTX 4060 8 GB, driver 616.64 và CUDA Toolkit 13.2.1. Chạy `run.cmd` từ thư mục dự án sau khi build. Có thể truyền cổng khác bằng `run.cmd 8915`.
+The Windows x64 build uses GPU 0. The tested configuration was an RTX 4060 with 8 GB of VRAM, driver 616.64 and CUDA Toolkit 13.2.1. After building, run `run.cmd` from `clef/`. To change the port, use `run.cmd 8915`.
 
-Để build từ mã nguồn, mở **x64 Native Tools Command Prompt for VS 2022** với Rust MSVC 1.89 trở lên, CUDA Toolkit 13.2 (gồm nvcc, cuRAND và cuBLAS) và LLVM. Điều chỉnh đường dẫn LLVM nếu cần.
+To build from source, open the **x64 Native Tools Command Prompt for VS 2022**. Install Rust MSVC 1.89 or later, CUDA Toolkit 13.2 with nvcc, cuRAND and cuBLAS, and LLVM. Adjust the LLVM path as needed.
 
 ```bat
 set "CUDA_TOOLKIT_PATH=%CUDA_PATH%"
@@ -33,59 +33,59 @@ cargo build --release --locked
 run.cmd
 ```
 
-Clef dùng [cuda-core của NVIDIA](https://github.com/NVIDIA/cuda-rust/tree/main/cuda-core) để quản lý bộ nhớ và gọi kernel. `nvcc` biên dịch CUDA C++ thành PTX cho compute capability 8.9. Trọng số lõi giữ nguyên dạng MLX 4-bit trên GPU.
+Clef uses NVIDIA’s [cuda-core](https://github.com/NVIDIA/cuda-rust/tree/main/cuda-core) to manage memory and launch kernels. `nvcc` compiles CUDA C++ to PTX targeting compute capability 8.9. Backbone weights stay in 4-bit MLX format on the GPU.
 
-- Với mỗi đoạn tối đa 128 token, kernel `u4_gemm` giải nén từng nhóm 64 trọng số ngay trong bộ nhớ chia sẻ của GPU và nhân bằng Tensor Core. Các phép chiếu chỉ có 32 đầu ra vẫn dùng cuBLAS.
-- Với đoạn dài hơn, Clef giải nén từng ma trận một lần cho cả đoạn rồi gọi cuBLAS. Cả hai cách đều dùng đầu vào FP16 và tích lũy FP32.
-- Bộ mã hóa ảnh dùng cuBLAS với FP32 và dùng lại bộ đệm giữa các tầng. Windows đọc PNG, JPEG và WebP. Ảnh lớn và ngữ cảnh dài cần thêm VRAM.
-- Ở phần ra quyết định, Clef xử lý các lựa chọn của nhiều câu hỏi cùng lúc. Với mỗi đầu attention rộng 64 chiều, kernel CUDA tính điểm, softmax và tổng có trọng số trong một lượt cho tất cả các đầu. Các phép chiếu BF16 có từ 1 đến 4 hàng và ít nhất 64 đầu vào dùng chung trọng số giữa các hàng trong một warp.
+- **Short chunks.** For up to 128 tokens and an output width divisible by 64, `u4_gemm` unpacks groups of 64 weights into shared memory and multiplies them on Tensor Cores. Projections with 32 outputs use cuBLAS.
+- **Longer chunks.** Clef unpacks each matrix once per chunk and calls cuBLAS. Both paths use FP16 inputs and FP32 accumulation.
+- **Vision.** The image encoder uses FP32 cuBLAS and reuses buffers across layers. Windows supports PNG, JPEG and WebP. Larger images and longer contexts require more VRAM.
+- **Decision head.** Clef batches choices across questions. For 64-dimensional attention heads, one CUDA kernel computes scores, softmax and weighted sums for all heads in a single pass. BF16 projections with one to four rows and at least 64 inputs share weights across rows within a warp.
 
-## Kiểm thử
+## Tests
 
-`cargo test --release --locked` chạy các kiểm thử nhỏ trên GPU. Khi đã có `model/`, chạy `cargo test --release --locked -- --include-ignored` để kiểm tra thêm API, đầu vào dài hơn 512 token, ảnh và bộ nhớ đệm với mô hình thật.
+Run `cargo test --release --locked` for small GPU tests. With `model/` installed, run `cargo test --release --locked -- --include-ignored` to cover the API, inputs longer than 512 tokens, images and caching with the full model.
 
 ## API
 
-Server chỉ lắng nghe trên máy cục bộ. Cổng mặc định là 8914. Gửi yêu cầu bằng `POST http://127.0.0.1:8914/v1/systemone`.
+The server listens on loopback only. The default port is 8914. Send requests to `POST http://127.0.0.1:8914/v1/systemone`.
 
 ```json
 {
   "model": "clef-flash",
-  "state": "Phòng tối, không có ai, loa im lặng.",
+  "state": "The room is dark and empty. The speakers are silent.",
   "questions": {
-    "bat_man_hinh": { "type": "noul", "instructions": "Có nên bật màn hình không?" },
-    "trang_thai": {
+    "turn_on_display": { "type": "noul", "instructions": "Should the display turn on?" },
+    "room_state": {
       "type": "choice",
-      "instructions": "Căn phòng đang thế nào?",
-      "criteria": { "vang": "Không có ai", "ngu": "Có người đang ngủ", "thuc": "Có người đang thức" }
+      "instructions": "What is happening in the room?",
+      "criteria": { "empty": "Nobody is present", "asleep": "Someone is asleep", "awake": "Someone is awake" }
     }
   }
 }
 ```
 
-| `type` | Trả về | `criteria` |
+| `type` | Result | `criteria` |
 |---|---|---|
-| `noul` | xác suất câu trả lời là "đúng" (0 đến 1) | không cần |
-| `choice` | một lựa chọn, độ chắc chắn, xác suất từng lựa chọn | object: tên → mô tả |
-| `score` | điểm trên thang, độ chắc chắn | mảng mô tả, từ thấp đến cao |
+| `noul` | Probability of a yes answer, from 0 to 1 | Optional |
+| `choice` | Selected choice, confidence and per-choice probabilities | Object mapping names to descriptions |
+| `score` | Score on a scale and confidence | Array of descriptions ordered from low to high |
 
-Ảnh gửi kèm trong `images`, dạng base64.
+Pass base64-encoded images in `images`.
 
-## Mô hình
+## Model
 
-Xem [cách tải checkpoint](../README.md#chạy-máy-chủ-clef) vào `model/` (6,2 GB). Clef sử dụng [clef-flash](https://huggingface.co/Cloudflare/clef-flash) của Cloudflare, bản MLX 4-bit, giấy phép Apache 2.0. Bản thử nghiệm dùng revision `b5adbe2c3a95200d4bf04a0727c8ec457157d5e1`.
+[Download the checkpoint](../README.md#start-the-clef-server) into `model/` (6.2 GB). Clef uses the 4-bit MLX version of Cloudflare’s [clef-flash](https://huggingface.co/Cloudflare/clef-flash), licensed under Apache 2.0. The benchmark used revision `b5adbe2c3a95200d4bf04a0727c8ec457157d5e1`.
 
-## Cấu trúc
+## Source layout
 
-| Chỗ | Việc |
+| Path | Responsibility |
 |---|---|
-| `../server/clef.rs` | Nhận yêu cầu trên 127.0.0.1 |
-| `src/clef.rs`, `src/clef_gpu.rs`, `../gpu-core/metal/clef.*` | Đọc câu hỏi, phần đưa ra quyết định |
-| `src/qwen35.rs`, `../gpu-core/metal/backbone.*` | Lõi mô hình (32 tầng) |
-| `src/vision.rs`, `../gpu-core/metal/vision.*` | Đọc ảnh |
-| `src/cuda.rs`, `src/*/cuda.rs`, `../gpu-core/cuda/` | Bộ nhớ GPU, các bước suy luận và kernel CUDA |
-| `src/checkpoint.rs` | Đọc file trọng số |
+| `../server/clef.rs` | HTTP requests on 127.0.0.1 |
+| `src/clef.rs`, `src/clef_gpu.rs`, `../gpu-core/metal/clef.*` | Question parsing and decision head |
+| `src/qwen35.rs`, `../gpu-core/metal/backbone.*` | 32-layer backbone |
+| `src/vision.rs`, `../gpu-core/metal/vision.*` | Image encoding |
+| `src/cuda.rs`, `src/*/cuda.rs`, `../gpu-core/cuda/` | GPU memory, inference and CUDA kernels |
+| `src/checkpoint.rs` | Weight loading |
 
-## Nguồn
+## Credits
 
-Cắt gọn từ [inferrax](https://github.com/erfanzar/inferrax) của Erfan Zare Chavoshi, giấy phép MIT (xem `LICENSE`).
+Adapted from [inferrax](https://github.com/erfanzar/inferrax) by Erfan Zare Chavoshi under the [MIT license](LICENSE).
