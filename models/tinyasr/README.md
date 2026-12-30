@@ -1,6 +1,6 @@
 # TinyASR: Vietnamese speech to text
 
-TinyASR transcribes Vietnamese offline and gives each word a start and end time. It reads WAV files or a live audio stream, on a Mac with an **M4 chip or later**. It opens no network ports and leaves the microphone off.
+TinyASR transcribes Vietnamese offline and gives each word a start and end time. It reads WAV files or a live audio stream, on a Mac with an **M4 chip or later** or on [Windows with an NVIDIA GPU](#windows-with-nvidia-cuda). It opens no network ports and leaves the microphone off.
 
 ![Launch to the first line for one file: 58 ms on the CPU, 108 to 122 ms in the other modes, 130 ms with the original library. Launch to the last line for 36 files: 0.52 s in hybrid mode, 1.05 s on the CPU, 1.54 s with the original library.](../../docs/figures/asr.svg)
 
@@ -100,6 +100,26 @@ The runtime loads the front end and packs the Vietnamese model in parallel. The 
 - The GPU encoder requires the pinned Vietnamese model and the default weight layout. Remove overrides for `TINYASR_KERNEL` or `INT8_DOT` if the layout is unsupported. Look for `Metal encoder completed 23/23 Zapformer layers` on stderr. Windows above 1,536 padded rows run on CPU. A failed GPU pass or nonfinite result triggers a CPU retry with the original inputs and disables the GPU encoder for subsequent windows.
 - Each block produces 64 rows with three extra context rows on either side. TinyASR zeros rows outside the signal before ConvNeXt. It caches up to two full blocks for reuse when the mel features match, including context.
 - At load time, TinyASR checks the SHA-256 digest of `vi.tzf` and prints the Core ML execution plan to stderr. On the tested M4, Core ML preferred the selected device for all seven convolutions. The plan alone tells you neither utilization nor speed. The command fails if the matching model is missing or no convolutions prefer the selected device. If a prediction fails at runtime, TinyASR warns and retries on CPU.
+
+## Windows with NVIDIA CUDA
+
+`cuda/` builds the same command for Windows x64 and a GPU of the RTX 40 series or later. The front end, all 23 encoder layers and both token searches run on the GPU. The voice detector and the mel features stay on the CPU. Setup needs Git, Visual Studio Build Tools, Rust, uv, and a CUDA 13 toolkit and libclang given by `CUDA_TOOLKIT_PATH` and `LIBCLANG_PATH`. Run these commands in a Developer PowerShell for x64:
+
+```powershell
+./setup-cuda.ps1
+cuda/target/release/clef-asr.exe --device cuda --text examples/mai-anh.wav
+```
+
+- **One wait per window.** A game on the same GPU delays every request by milliseconds, so the encoder and the searches go to the GPU as recorded graphs in one submission. The beam search needs about a hundred rounds for three seconds of speech; asking the GPU for each round took longer than the CPU search.
+- **Weights as published.** INT4 and INT8 codes are widened inside the kernels. Inputs stay in FP32, while the CPU engine rounds them to 8 bits, so a few unclear words can differ between the two.
+- **CPU for the rest.** Streaming previews continue from earlier tokens and are searched on the CPU. Context phrases and the blank penalty of the last retry use the CPU search as well. After a GPU error the CPU takes over.
+
+The tests compare every encoder operation of the first layer, the later stacks and the token scores with plain loops, and the tokens with the CPU search:
+
+```powershell
+cd cuda
+cargo test --release --locked -- --include-ignored --test-threads=1
+```
 
 ## Optional Metal decoder and VAD
 

@@ -8,6 +8,9 @@ pub enum Buffer<'a> {
     Temp(usize),
     Codes(&'a [u8]),
     Values(&'a [f32]),
+    /// Codes and scales in one buffer.
+    #[cfg(windows)]
+    Int4(crate::Grouped<'a>),
     Relative(Vec<f32>),
 }
 
@@ -81,14 +84,22 @@ impl<'a> Graph<'a> {
         silu: bool,
         triple: bool,
     ) -> R<()> {
-        let (codes, data) =
-            l.w.gpu_panels(n, k)
-                .ok_or("Unsupported Zapformer matrix layout")?;
-        let values = self.add(Buffer::Values(data));
-        let weights = if codes.is_empty() {
-            values
+        #[cfg(windows)]
+        let int4 = l.w.grouped(n, k, true).map(|w| self.add(Buffer::Int4(w)));
+        #[cfg(not(windows))]
+        let int4 = None;
+        let (dense, weights, values) = if let Some(both) = int4 {
+            (false, both, both)
         } else {
-            self.add(Buffer::Codes(codes))
+            let (codes, data) =
+                l.w.gpu_panels(n, k)
+                    .ok_or("Unsupported Zapformer matrix layout")?;
+            let values = self.add(Buffer::Values(data));
+            if codes.is_empty() {
+                (true, values, values)
+            } else {
+                (false, self.add(Buffer::Codes(codes)), values)
+            }
         };
         let bias = match &l.b {
             None => values,
@@ -100,7 +111,7 @@ impl<'a> Graph<'a> {
             | (triple as u32) << 2
             | (l.b.is_some() as u32) << 3;
         self.steps.push(Step {
-            name: if codes.is_empty() {
+            name: if dense {
                 "zap_dense"
             } else {
                 "zap_int4"

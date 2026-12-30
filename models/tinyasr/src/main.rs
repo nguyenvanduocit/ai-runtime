@@ -19,7 +19,7 @@ use std::{
 };
 use tinyasr::{Models, Word};
 
-const HELP: &str = "clef-asr [--device cpu|metal|ane|gpu|hybrid] [--offload none|vad|decoder|both] [--threads N] [--fast] [--no-retry] [--text] [--models DIR] [--batch | [--final-only] --stream 16000|48000 | FILE.wav ...]";
+const HELP: &str = "clef-asr [--device cpu|metal|ane|gpu|hybrid|cuda] [--offload none|vad|decoder|both] [--threads N] [--fast] [--no-retry] [--text] [--models DIR] [--batch | [--final-only] --stream 16000|48000 | FILE.wav ...]";
 
 fn text(words: &[Word]) -> String {
     let mut text = String::new();
@@ -96,7 +96,10 @@ fn run() -> Result<(), String> {
             "--device" => {
                 args.next();
                 device = args.next().ok_or(HELP)?;
-                if !matches!(device.as_str(), "cpu" | "metal" | "ane" | "hybrid" | "gpu") {
+                if !matches!(
+                    device.as_str(),
+                    "cpu" | "metal" | "ane" | "hybrid" | "gpu" | "cuda"
+                ) {
                     return Err(HELP.into());
                 }
             }
@@ -155,7 +158,12 @@ fn run() -> Result<(), String> {
         if beside.is_dir() {
             beside
         } else {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("models")
+            let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+            root.join(if cfg!(feature = "cuda") {
+                "../models"
+            } else {
+                "models"
+            })
         }
     });
     let load = || {
@@ -166,7 +174,7 @@ fn run() -> Result<(), String> {
             )
         })
     };
-    let offload = matches!(device.as_str(), "gpu" | "hybrid");
+    let offload = matches!(device.as_str(), "gpu" | "hybrid" | "cuda");
     let multi_wav = offload && speech_mode == "none" && files.len() > 1 && files[0] != "--stream";
     let threads = threads.unwrap_or_else(|| {
         let available = default_threads();
@@ -180,6 +188,18 @@ fn run() -> Result<(), String> {
     });
     let mut models = if device == "cpu" {
         load()?
+    } else if device == "cuda" {
+        #[cfg(feature = "cuda")]
+        {
+            let mut models = load()?;
+            if speech_mode != "none" {
+                return Err("--device cuda takes no --offload".into());
+            }
+            tinyasr_cuda::install(&mut models, &dir.join("vi.tzf"))?;
+            models
+        }
+        #[cfg(not(feature = "cuda"))]
+        return Err("CUDA needs the Windows build in cuda/".into());
     } else {
         #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "accelerate"))]
         {
