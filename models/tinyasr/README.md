@@ -4,7 +4,7 @@
 
 **One short file per invocation.** For the 3.28 s Mai Anh clip, `--device cpu` gave the shortest time from process launch to first text.
 
-**Multiple files in one invocation.** For the Mai Anh and Hải Đăng pair, `--device hybrid` took 49.4 ms per pair once loaded. A concurrent GPU workload can reverse the ranking. Live speech has different timing constraints.
+**Multiple files in one invocation.** Use `--device hybrid` to overlap CPU work on one recording with Metal encoding on another. In the [M4 comparison with 36 WAVs](benchmarks/m4-wav-pipeline/), this reduced total time from 896 to 519 ms. The chart shows the earlier, sequential implementation. A concurrent GPU workload can reverse the ranking. Live speech has different timing constraints.
 
 [Benchmark method](../../docs/README.md#tinyasr) · [Raw results](../../docs/data/tinyasr-hybrid.json)
 
@@ -43,12 +43,16 @@ On Apple Silicon with macOS 14.4 or later, run `./build-apple.sh` once to build 
 | `gpu` | Metal preferred | Metal | 2 |
 | `hybrid` | ANE preferred | Metal | 2 |
 
+For multiple WAV paths with the default CPU decoder and VAD, `gpu` and `hybrid` use up to three workers on the M4. Each worker processes one regular file at a time. They share the model, and results appear in argument order. Each active file has its own audio buffers and transcript. Pipes and devices run sequentially. Use `--threads 1` to disable read-ahead. Single files, `--stream` and `--batch` keep the worker defaults in the table.
+
 The runtime loads the front end and packs the Vietnamese model in parallel. The thread count controls TinyASR workers. Core ML and macOS manage their own threads.
 
 - Core ML runs three convolutions, a ConvNeXt block and the output projection in FP16. In `gpu` and `hybrid` modes, the [Metal encoder](native/metal/encoder.metal) runs attention, feed-forward layers, causal convolutions and normalization. It unpacks INT4 tiles into FP16 and accumulates in FP32. Rounding may affect words, punctuation or timestamps.
 - The GPU encoder requires the pinned Vietnamese model and default SDOT layout. Remove overrides for `TINYASR_KERNEL` or `INT8_DOT` if the layout is unsupported. Look for `Metal encoder completed 23/23 Zapformer layers` on stderr. Windows above 1,536 padded rows run on CPU. A failed GPU pass or nonfinite result triggers a CPU retry with the original inputs and disables the GPU encoder for subsequent windows.
 - Each block produces 64 rows with three extra context rows on either side. TinyASR zeros rows outside the signal before ConvNeXt. It caches up to two full blocks for reuse when the mel features match, including context.
 - At load time, TinyASR checks the SHA-256 digest of `vi.tzf` and prints the Core ML execution plan to stderr. On the tested M4, Core ML preferred the selected device for all seven convolutions. The plan alone tells you neither utilization nor speed. The command fails if the matching model is missing or no convolutions prefer the selected device. If a prediction fails at runtime, TinyASR warns and retries on CPU.
+
+To measure throughput, run `./air bench tinyasr --wav-only --devices hybrid --pairs 17` from the repository root. This processes one initial pair and 17 additional pairs per launch. With overlapping files, successive output lines may arrive together. Use `batch_wall` for elapsed time from launch to the last result, or `loaded_pair` for average time per pair after model loading, including the initial pair. The benchmark stores seconds in JSON and prints milliseconds.
 
 ## Optional Metal decoder and VAD
 
@@ -95,7 +99,7 @@ To move a build to a compatible CPU architecture, place `models` next to the exe
 
 ## CPU optimizations
 
-- [Upstream TinyASR](https://github.com/dkaraush/tinyasr/tree/c2e03f26442ab2e4b9e14c3919a85eede2f86d84) supplies the INT4 model and NEON and SDOT operations. TinyASR sets the thread count to the number of performance cores reported by macOS, capped by available parallelism. The tested M4 defaults to four CPU workers or two when the encoder runs on Metal. macOS schedules them on physical cores.
+- [Upstream TinyASR](https://github.com/dkaraush/tinyasr/tree/c2e03f26442ab2e4b9e14c3919a85eede2f86d84) supplies the INT4 model and NEON and SDOT operations. TinyASR sets the thread count to the number of performance cores reported by macOS, capped by available parallelism. The tested M4 defaults to four CPU workers or two for a single file when the encoder runs on Metal. macOS schedules them on physical cores.
 - Apple Accelerate handles the 512-point FFT and logarithms for audio features. Threads reuse FFT setups. Decoding passes share the mel filter bank.
 - The VAD checks Silero filter coefficients before replacing the spectral matrix multiplication with a 256-point FFT. A mismatch keeps the upstream implementation.
 - VieNeu outputs 48 kHz audio. A 127-tap FIR filter uses vDSP to downsample to 16 kHz, preserving state between blocks and compensating for filter delay. Run `cargo test --release --locked --no-default-features` to test with Accelerate disabled.

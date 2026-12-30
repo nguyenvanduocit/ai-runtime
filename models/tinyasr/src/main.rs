@@ -7,6 +7,7 @@ mod encoder;
 mod live;
 #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "accelerate"))]
 mod speech;
+mod wav_queue;
 
 use serde_json::{Value, json};
 use std::{
@@ -162,9 +163,16 @@ fn run() -> Result<(), String> {
         })
     };
     let offload = matches!(device.as_str(), "gpu" | "hybrid");
+    let multi_wav = offload && speech_mode == "none" && files.len() > 1 && files[0] != "--stream";
     let threads = threads.unwrap_or_else(|| {
         let available = default_threads();
-        if offload { available.min(2) } else { available }
+        if multi_wav {
+            available.min(3)
+        } else if offload {
+            available.min(2)
+        } else {
+            available
+        }
     });
     let mut models = if device == "cpu" {
         load()?
@@ -197,7 +205,13 @@ fn run() -> Result<(), String> {
         #[cfg(not(all(target_os = "macos", target_arch = "aarch64", feature = "accelerate")))]
         return Err("--offload requires Apple Silicon and the accelerate feature".into());
     }
-    models.set_threads(threads);
+    // The TinyASR pool counts its caller and shares its helpers across sessions.
+    let jobs = if multi_wav {
+        threads.min(3).min(files.len())
+    } else {
+        1
+    };
+    models.set_threads(threads - (jobs - 1));
     let beam = if fast { 1 } else { tinyasr::DEFAULT_BEAM };
     if files[0] == "--stream" {
         let rate = files[1].parse().map_err(|_| HELP)?;
@@ -225,17 +239,16 @@ fn run() -> Result<(), String> {
             println!("{response}");
         }
     } else {
-        for path in files {
-            let found = recognize(&path)?;
+        wav_queue::run(&files, jobs, recognize, |path, found| {
             if plain {
                 if found.uncertain {
                     eprintln!("{path}: uncertain transcript from a second try");
                 }
                 println!("{}", text(&found.words));
             } else {
-                println!("{}", result(&path, &found));
+                println!("{}", result(path, &found));
             }
-        }
+        })?;
     }
     Ok(())
 }

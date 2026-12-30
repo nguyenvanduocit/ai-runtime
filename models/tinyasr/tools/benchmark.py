@@ -56,10 +56,10 @@ def cpu_seconds():
     return r.ru_utime + r.ru_stime
 
 
-def wav_batch(cmd, device, fifo):
+def wav_batch(cmd, device, fifo, pairs=PAIRS):
     # The CLI opens its first file only after loading both models, checking
     # device placement and creating the worker pool. A FIFO gives that signal.
-    args = cmd + ["--text", fifo, FILES[1]] + FILES * PAIRS
+    args = cmd + ["--text", fifo, FILES[1]] + FILES * pairs
     cpu = cpu_seconds()
     start = perf_counter()
     with subprocess.Popen(
@@ -87,7 +87,7 @@ def wav_batch(cmd, device, fifo):
         first = perf_counter()
         lines.append(proc.stdout.readline())
         stamps = [perf_counter()]
-        for _ in range(PAIRS):
+        for _ in range(pairs):
             lines.extend([proc.stdout.readline(), proc.stdout.readline()])
             stamps.append(perf_counter())
         log = proc.stderr.read()
@@ -100,7 +100,11 @@ def wav_batch(cmd, device, fifo):
         "load": loaded - start,
         "first": first - start,
         "plan": check_log(log, device, cmd),
-        "warm": [stamps[i + 1] - stamps[i] for i in range(PAIRS)],
+        "warm": [stamps[i + 1] - stamps[i] for i in range(pairs)],
+        # Concurrent files may finish together. Measure the whole batch as
+        # well as the intervals between consecutive pairs of result lines.
+        "batch_wall": stamps[-1] - start,
+        "loaded_pair": (stamps[-1] - loaded) / (pairs + 1),
         "batch_cpu": used,
         "transcripts": [s.strip() for s in lines[:2]],
     }
@@ -141,7 +145,10 @@ def main():
         help="enable extra Metal stages on the current binary only",
     )
     parser.add_argument("--wav-only", action="store_true", help="skip streaming tests")
+    parser.add_argument("--pairs", type=int, default=PAIRS, help="WAV pairs after the first pair")
     args = parser.parse_args()
+    if not 1 <= args.pairs <= 100:
+        parser.error("--pairs must be between 1 and 100")
     devices = args.devices or (DEVICES[:3] if args.baseline else DEVICES)
     variants = [("", CLI)]
     if args.baseline:
@@ -168,7 +175,7 @@ def main():
                         cmd += ["--offload", args.offload]
                     if args.threads is not None:
                         cmd += ["--threads", str(args.threads)]
-                    result = wav_batch(cmd, device, fifo)
+                    result = wav_batch(cmd, device, fifo, args.pairs)
                     modes = [("stream", []), ("fast", ["--fast"])]
                     if not prefix:
                         modes.append(("final", ["--final-only"]))
@@ -195,7 +202,7 @@ def main():
         print(
             device,
             "median ms",
-            {k: round(1000 * median(row[k] for row in rows), 2) for k in ("load", "first", "batch_cpu")},
+            {k: round(1000 * median(row[k] for row in rows), 2) for k in ("load", "first", "batch_cpu", "batch_wall", "loaded_pair")},
             "warm pair",
             round(median(warm) * 1000, 2),
             "x realtime",

@@ -1,0 +1,7 @@
+run,utc,commit,dirty,min_cpu_idle_pct_before,max_gpu_pct_before,gpu_pct_after,command
+short,20261230T132441367670Z,effe8c9727c9c51431edc4a00794c78b56eed89e,True,83,0,67,./air bench tinyasr --wav-only --devices hybrid --baseline target/before-wav-pipeline
+long,20261230T132500971884Z,effe8c9727c9c51431edc4a00794c78b56eed89e,True,91,0,71,./air bench tinyasr --wav-only --devices hybrid --pairs 17 --baseline target/before-wav-pipeline
+upstream,20261230T132524301177Z,effe8c9727c9c51431edc4a00794c78b56eed89e,True,93,0,0,./air bench tinyasr --wav-only --devices cpu --pairs 17 --baseline target/upstream-c2e03f2/target/release/clef-asr
+same,20261230T132614466438Z,effe8c9727c9c51431edc4a00794c78b56eed89e,True,88,0,70,./air bench tinyasr --wav-only --devices hybrid --threads 3 --pairs 17 --baseline target/before-wav-pipeline
+upstream4,20261230T132718284860Z,effe8c9727c9c51431edc4a00794c78b56eed89e,True,88,0,0,./air bench tinyasr --wav-only --devices cpu --threads 4 --pairs 17 --baseline target/upstream-c2e03f2/target/release/clef-asr
+upstream4repeat,20261230T132810723783Z,d175c1228b2ed1faa48b3ad1eaa574784bce4bb3,True,89,0,0,./air bench tinyasr --wav-only --devices cpu --threads 4 --pairs 17 --baseline target/upstream-c2e03f2/target/release/clef-asr
