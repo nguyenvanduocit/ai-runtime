@@ -1,0 +1,3 @@
+# Isolate build scripts and intermediate objects from other checkouts.
+[build]
+build-dir = "{workspace-root}/target/intermediate"

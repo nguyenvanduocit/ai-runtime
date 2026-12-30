@@ -1,6 +1,0 @@
-#!/bin/sh
-set -eu
-here=$(cd "$(dirname "$0")" && pwd)
-tts=${VIENEU_HOME:-"$here/../vieneu-tts"}
-export HF_HUB_OFFLINE=1
-exec "$tts/.venv/bin/python" "$here/bridge.py" "$tts" "$@"

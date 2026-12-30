@@ -11,10 +11,11 @@ __pycache__/
 *.tmp
 *.zip
 *.wav
-!tinyasr/examples/mai-anh.wav
-!tinyasr/examples/hai-dang.wav
+!models/tinyasr/examples/mai-anh.wav
+!models/tinyasr/examples/hai-dang.wav
 model/
-models/
+/models/*/models/
+/benchmarks/runs/
 vendor/
 *.safetensors
 *.onnx

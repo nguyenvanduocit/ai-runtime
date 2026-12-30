@@ -1,0 +1,890 @@
+{
+  "seconds": [
+    3.28,
+    2.88
+  ],
+  "offload": "none",
+  "threads": "default",
+  "runs": {
+    "cpu": [
+      {
+        "load": 0.43388937501003966,
+        "first": 0.5053128330036998,
+        "plan": "",
+        "warm": [
+          0.11400883298483677,
+          0.09601516701513901,
+          0.07670966698788106,
+          0.07812925000325777,
+          0.07638091599801555
+        ],
+        "batch_cpu": 2.0923089999999998,
+        "transcripts": [
+          "Xin chào các bạn hôm nay chúng ta cùng học tiếng Việt.",
+          "Hôm nay trời rất đẹp bạn có muốn đi dạo cùng mình không?"
+        ],
+        "stream": [
+          0.38602112501394004,
+          0.3091963329934515
+        ],
+        "fast": [
+          0.12792662499123253,
+          0.12405483398470096
+        ],
+        "final": [
+          0.0822697919793427,
+          0.049962291988777
+        ]
+      },
+      {
+        "load": 0.02488945799996145,
+        "first": 0.07526074998895638,
+        "plan": "",
+        "warm": [
+          0.07911408299696632,
+          0.07783716701669618,
+          0.076817957975436,
+          0.07636350000393577,
+          0.07579666702076793
+        ],
+        "batch_cpu": 1.7320889999999984,
+        "transcripts": [
+          "Xin chào các bạn hôm nay chúng ta cùng học tiếng Việt.",
+          "Hôm nay trời rất đẹp bạn có muốn đi dạo cùng mình không?"
+        ],
+        "stream": [
+          0.3531697910220828,
+          0.2715199579834007
+        ],
+        "fast": [
+          0.14156058299704455,
+          0.10108391699031927
+        ],
+        "final": [
+          0.07011783399502747,
+          0.04778954200446606
+        ]
+      },
+      {
+        "load": 0.08055312500800937,
+        "first": 0.14923954202095047,
+        "plan": "",
+        "warm": [
+          0.0960422919888515,
+          0.09872754200478084,
+          0.09898737500770949,
+          0.10297991600236855,
+          0.10778458398999646
+        ],
+        "batch_cpu": 2.2624569999999977,
+        "transcripts": [
+          "Xin chào các bạn hôm nay chúng ta cùng học tiếng Việt.",
+          "Hôm nay trời rất đẹp bạn có muốn đi dạo cùng mình không?"
+        ],
+        "stream": [
+          0.40004237499670126,
+          0.26677904202369973
+        ],
+        "fast": [
+          0.12695837501087226,
+          0.10027387502486818
+        ],
+        "final": [
+          0.06616924999980256,
+          0.045483167021302506
+        ]
+      },
+      {
+        "load": 0.017910458002006635,
+        "first": 0.06731966699589975,
+        "plan": "",
+        "warm": [
+          0.07502254197606817,
+          0.08151899999938905,
+          0.07509358300012536,
+          0.07588837502407841,
+          0.07556533397291787
+        ],
+        "batch_cpu": 1.7112619999999978,
+        "transcripts": [
+          "Xin chào các bạn hôm nay chúng ta cùng học tiếng Việt.",
+          "Hôm nay trời rất đẹp bạn có muốn đi dạo cùng mình không?"
+        ],
+        "stream": [
+          0.3685554589901585,
+          0.2687330830085557
+        ],
+        "fast": [
+          0.12126499999430962,
+          0.09865049997461028
+        ],
+        "final": [
+          0.06700154198915698,
+          0.04498104099184275
+        ]
+      },
+      {
+        "load": 0.019384667015401646,
+        "first": 0.06816454202635214,
+        "plan": "",
+        "warm": [
+          0.07415050000417978,
+          0.07408666700939648,
+          0.07427574999746867,
+          0.07430741598363966,
+          0.07449308401555754
+        ],
+        "batch_cpu": 1.6752539999999954,
+        "transcripts": [
+          "Xin chào các bạn hôm nay chúng ta cùng học tiếng Việt.",
+          "Hôm nay trời rất đẹp bạn có muốn đi dạo cùng mình không?"
+        ],
+        "stream": [
+          0.33599620798486285,
+          0.26213454199023545
+        ],
+        "fast": [
+          0.12297304201638326,
+          0.09795445899362676
+        ],
+        "final": [
+          0.06714587501483038,
+          0.048127208021469414
+        ]
+      },
+      {
+        "load": 0.01935483401757665,
+        "first": 0.06854012500843965,
+        "plan": "",
+        "warm": [
+          0.07479862502077594,
+          0.07479233300546184,
+          0.07459537498652935,
+          0.07595666698762216,
+          0.07442112502758391
+        ],
+        "batch_cpu": 1.680917000000008,
+        "transcripts": [
+          "Xin chào các bạn hôm nay chúng ta cùng học tiếng Việt.",
+          "Hôm nay trời rất đẹp bạn có muốn đi dạo cùng mình không?"
+        ],
+        "stream": [
+          0.3316846250090748,
+          0.2671396670048125
+        ],
+        "fast": [
+          0.12199633300770074,
+          0.09946583301643841
+        ],
+        "final": [
+          0.06706862500868738,
+          0.051498624990927055
+        ]
+      }
+    ],
+    "metal": [
+      {
+        "load": 0.0875692919944413,
+        "first": 0.15861570899141952,
+        "plan": "Core ML plan: Metal GPU preferred for 7/7 Zapformer convolutions",
+        "warm": [
+          0.08828795800218359,
+          0.08891925000352785,
+          0.08747483399929479,
+          0.0875640409940388,
+          0.08808866699109785
+        ],
+        "batch_cpu": 1.4596980000000004,
+        "transcripts": [
+          "Xin chào các bạn hôm nay chúng ta cùng học tiếng Việt.",
+          "Hôm nay trời rất đẹp bạn có muốn đi dạo cùng mình không?"
+        ],
+        "stream": [
+          0.3931049160019029,
+          0.3868890419835225
+        ],
+        "fast": [
+          0.1997076669940725,
+          0.17420416700770147
+        ],
+        "final": [
+          0.1729891670111101,
+          0.11837745798402466
+        ]
+      },
+      {
+        "load": 0.09192149998852983,
+        "first": 0.19544291601050645,
+        "plan": "Core ML plan: Metal GPU preferred for 7/7 Zapformer convolutions",
+        "warm": [
+          0.1268522500176914,
+          0.1252489170001354,
+          0.1330531669955235,
+          0.1071667909855023,
+          0.1305887090275064
+        ],
+        "batch_cpu": 1.527359999999998,
+        "transcripts": [
+          "Xin chào các bạn hôm nay chúng ta cùng học tiếng Việt.",
+          "Hôm nay trời rất đẹp bạn có muốn đi dạo cùng mình không?"
+        ],
+        "stream": [
+          0.5978370000084396,
+          0.3901617079973221
+        ],
+        "fast": [
+          0.22547674999805167,
+          0.19775741701596417
+        ],
+        "final": [
+          0.1716127909894567,
+          0.13525045799906366
+        ]
+      },
+      {
+        "load": 0.06600541601073928,
+        "first": 0.12932883301982656,
+        "plan": "Core ML plan: Metal GPU preferred for 7/7 Zapformer convolutions",
+        "warm": [
+          0.07292104201042093,
+          0.06989354200777598,
+          0.06941254099365324,
+          0.06903929199324921,
+          0.06794079201063141
+        ],
+        "batch_cpu": 1.4416870000000017,
+        "transcripts": [
+          "Xin chào các bạn hôm nay chúng ta cùng học tiếng Việt.",
+          "Hôm nay trời rất đẹp bạn có muốn đi dạo cùng mình không?"
+        ],
+        "stream": [
+          0.3701653750031255,
+          0.30439833301352337
+        ],
+        "fast": [
+          0.17353812500368804,
+          0.15550170798087493
+        ],
+        "final": [
+          0.12539183400804177,
+          0.10867325001163408
+        ]
+      },
+      {
+        "load": 0.0672023750084918,
+        "first": 0.12776116601889953,
+        "plan": "Core ML plan: Metal GPU preferred for 7/7 Zapformer convolutions",
+        "warm": [
+          0.06889820902142674,
+          0.06793545797700062,
+          0.06797054200433195,
+          0.06784720800351351,
+          0.06798291701124981
+        ],
+        "batch_cpu": 1.4211360000000042,
+        "transcripts": [
+          "Xin chào các bạn hôm nay chúng ta cùng học tiếng Việt.",
+          "Hôm nay trời rất đẹp bạn có muốn đi dạo cùng mình không?"
+        ],
+        "stream": [
+          0.3767296249861829,
+          0.3055675420037005
+        ],
+        "fast": [
+          0.17390558298211545,
+          0.15449395799078047
+        ],
+        "final": [
+          0.12494270800380036,
+          0.10770379198947921
+        ]
+      },
+      {
+        "load": 0.08878970801015384,
+        "first": 0.14992175000952557,
+        "plan": "Core ML plan: Metal GPU preferred for 7/7 Zapformer convolutions",
+        "warm": [
+          0.06759470800170675,
+          0.08051037500263192,
+          0.06945229199482128,
+          0.06936100000166334,
+          0.07582241602358408
+        ],
+        "batch_cpu": 1.5030539999999917,
+        "transcripts": [
+          "Xin chào các bạn hôm nay chúng ta cùng học tiếng Việt.",
+          "Hôm nay trời rất đẹp bạn có muốn đi dạo cùng mình không?"
+        ],
+        "stream": [
+          0.37752987499698065,
+          0.30407733301399276
+        ],
+        "fast": [
+          0.1751620839932002,
+          0.15328737499658018
+        ],
+        "final": [
+          0.12696324998978525,
+          0.10750641699996777
+        ]
+      },
+      {
+        "load": 0.06900241700350307,
+        "first": 0.13553970798966475,
+        "plan": "Core ML plan: Metal GPU preferred for 7/7 Zapformer convolutions",
+        "warm": [
+          0.07642162500997074,
+          0.08182087499881163,
+          0.07446162501582876,
+          0.07497620899812318,
+          0.07936283299932256
+        ],
+        "batch_cpu": 1.6053519999999963,
+        "transcripts": [
+          "Xin chào các bạn hôm nay chúng ta cùng học tiếng Việt.",
+          "Hôm nay trời rất đẹp bạn có muốn đi dạo cùng mình không?"
+        ],
+        "stream": [
+          0.4277423750027083,
+          0.3513948750041891
+        ],
+        "fast": [
+          0.18550033401697874,
+          0.17237237500376068
+        ],
+        "final": [
+          0.1392207500175573,
+          0.12120608298573643
+        ]
+      }
+    ],
+    "ane": [
+      {
+        "load": 0.08290695899631828,
+        "first": 0.14370229199994355,
+        "plan": "Core ML plan: ANE preferred for 7/7 Zapformer convolutions",
+        "warm": [
+          0.08843166602309793,
+          0.0920710839855019,
+          0.08832470799097791,
+          0.08776850000140257,
+          0.08461212500697002
+        ],
+        "batch_cpu": 2.0020239999999987,
+        "transcripts": [
+          "Xin chào các bạn hôm nay chúng ta cùng học tiếng Việt.",
+          "Hôm nay trời rất đẹp bạn có muốn đi dạo cùng mình không?"
+        ],
+        "stream": [
+          0.4345834999985527,
+          0.4169631249969825
+        ],
+        "fast": [
+          0.20751504198415205,
+          0.15489291699486785
+        ],
+        "final": [
+          0.12769820800167508,
+          0.10800754101364873
+        ]
+      },
+      {
+        "load": 0.07687491699471138,
+        "first": 0.12169575001462363,
+        "plan": "Core ML plan: ANE preferred for 7/7 Zapformer convolutions",
+        "warm": [
+          0.06512520898832008,
+          0.06747587499557994,
+          0.07189716599532403,
+          0.07032870900002308,
+          0.07531808302155696
+        ],
+        "batch_cpu": 1.539505000000002,
+        "transcripts": [
+          "Xin chào các bạn hôm nay chúng ta cùng học tiếng Việt.",
+          "Hôm nay trời rất đẹp bạn có muốn đi dạo cùng mình không?"
+        ],
+        "stream": [
+          0.4351275840017479,
+          0.31642966700019315
+        ],
+        "fast": [
+          0.3003740830172319,
+          0.37625149998348206
+        ],
+        "final": [
+          0.14574916698620655,
+          0.17662012501386926
+        ]
+      },
+      {
+        "load": 0.07833741602371447,
+        "first": 0.12305687501793727,
+        "plan": "Core ML plan: ANE preferred for 7/7 Zapformer convolutions",
+        "warm": [
+          0.06881191601860337,
+          0.06800766699598171,
+          0.07083991699619219,
+          0.06906258300296031,
+          0.0696417499857489
+        ],
+        "batch_cpu": 1.5386350000000064,
+        "transcripts": [
+          "Xin chào các bạn hôm nay chúng ta cùng học tiếng Việt.",
+          "Hôm nay trời rất đẹp bạn có muốn đi dạo cùng mình không?"
+        ],
+        "stream": [
+          0.3782327499939129,
+          0.3148608339834027
+        ],
+        "fast": [
+          0.1765826670161914,
+          0.15753220798796974
+        ],
+        "final": [
+          0.1284026250068564,
+          0.10561604198301211
+        ]
+      },
+      {
+        "load": 0.08279012501589023,
+        "first": 0.12707424999098293,
+        "plan": "Core ML plan: ANE preferred for 7/7 Zapformer convolutions",
+        "warm": [
+          0.06451320799533278,
+          0.06456779199652374,
+          0.064447041018866,
+          0.06459933400037698,
+          0.0664753750024829
+        ],
+        "batch_cpu": 1.4368969999999948,
+        "transcripts": [
+          "Xin chào các bạn hôm nay chúng ta cùng học tiếng Việt.",
+          "Hôm nay trời rất đẹp bạn có muốn đi dạo cùng mình không?"
+        ],
+        "stream": [
+          0.3612547499942593,
+          0.31623308299458586
+        ],
+        "fast": [
+          0.17823570800828747,
+          0.15555191598832607
+        ],
+        "final": [
+          0.12804654199862853,
+          0.10694204198080115
+        ]
+      },
+      {
+        "load": 0.082098707993282,
+        "first": 0.12673037499189377,
+        "plan": "Core ML plan: ANE preferred for 7/7 Zapformer convolutions",
+        "warm": [
+          0.06451904098503292,
+          0.06433841699617915,
+          0.06439949999912642,
+          0.06428904199856333,
+          0.0654194580274634
+        ],
+        "batch_cpu": 1.4324499999999887,
+        "transcripts": [
+          "Xin chào các bạn hôm nay chúng ta cùng học tiếng Việt.",
+          "Hôm nay trời rất đẹp bạn có muốn đi dạo cùng mình không?"
+        ],
+        "stream": [
+          0.36946979200001806,
+          0.31315875001018867
+        ],
+        "fast": [
+          0.17665808400488459,
+          0.15698129101656377
+        ],
+        "final": [
+          0.1278727920143865,
+          0.10842504200991243
+        ]
+      },
+      {
+        "load": 0.0796907499898225,
+        "first": 0.13526049998472445,
+        "plan": "Core ML plan: ANE preferred for 7/7 Zapformer convolutions",
+        "warm": [
+          0.08177512499969453,
+          0.08205175001057796,
+          0.08123279199935496,
+          0.1143361660069786,
+          0.1123287919908762
+        ],
+        "batch_cpu": 2.0798090000000116,
+        "transcripts": [
+          "Xin chào các bạn hôm nay chúng ta cùng học tiếng Việt.",
+          "Hôm nay trời rất đẹp bạn có muốn đi dạo cùng mình không?"
+        ],
+        "stream": [
+          0.566571582981851,
+          0.43957541600684635
+        ],
+        "fast": [
+          0.26725087501108646,
+          0.2403998330119066
+        ],
+        "final": [
+          0.18082624999806285,
+          0.14573483300046064
+        ]
+      }
+    ],
+    "gpu": [
+      {
+        "load": 0.07131412500166334,
+        "first": 0.2674969169893302,
+        "plan": "Core ML plan: Metal GPU preferred for 7/7 Zapformer convolutions\nMetal encoder completed 23/23 Zapformer layers",
+        "warm": [
+          0.05045870898175053,
+          0.04889599999296479,
+          0.33846983301918954,
+          0.2782165420067031,
+          0.1219358749804087
+        ],
+        "batch_cpu": 0.36965000000000003,
+        "transcripts": [
+          "Xin chào các bạn hôm nay chúng ta cùng học tiếng Việt.",
+          "Hôm nay trời rất đẹp bạn có muốn đi dạo cùng mình không?"
+        ],
+        "stream": [
+          1.598846875014715,
+          1.3410499579913449
+        ],
+        "fast": [
+          0.6664557920012157,
+          0.5812651249871124
+        ],
+        "final": [
+          0.21273333299905062,
+          0.12911116701434366
+        ]
+      },
+      {
+        "load": 0.13383716699900106,
+        "first": 0.39706770799239166,
+        "plan": "Core ML plan: Metal GPU preferred for 7/7 Zapformer convolutions\nMetal encoder completed 23/23 Zapformer layers",
+        "warm": [
+          0.07545158397988416,
+          0.3831505410198588,
+          0.24172429199097678,
+          0.19696274999296293,
+          0.5708864170010202
+        ],
+        "batch_cpu": 0.4033839999999991,
+        "transcripts": [
+          "Xin chào các bạn hôm nay chúng ta cùng học tiếng Việt.",
+          "Hôm nay trời rất đẹp bạn có muốn đi dạo cùng mình không?"
+        ],
+        "stream": [
+          1.6910532080219127,
+          0.29525929200462997
+        ],
+        "fast": [
+          0.17901691599399783,
+          0.19226650000200607
+        ],
+        "final": [
+          0.16589466598816216,
+          0.1180363750027027
+        ]
+      },
+      {
+        "load": 0.07379424999817275,
+        "first": 0.35255170799791813,
+        "plan": "Core ML plan: Metal GPU preferred for 7/7 Zapformer convolutions\nMetal encoder completed 23/23 Zapformer layers",
+        "warm": [
+          0.32342662499286234,
+          0.3010484589904081,
+          0.28492225002264604,
+          0.05651787499664351,
+          0.05598087498219684
+        ],
+        "batch_cpu": 0.34356899999999513,
+        "transcripts": [
+          "Xin chào các bạn hôm nay chúng ta cùng học tiếng Việt.",
+          "Hôm nay trời rất đẹp bạn có muốn đi dạo cùng mình không?"
+        ],
+        "stream": [
+          0.4275014589948114,
+          1.7580580840003677
+        ],
+        "fast": [
+          0.8115385830169544,
+          0.568671249988256
+        ],
+        "final": [
+          0.2746980000229087,
+          0.27413550001801923
+        ]
+      },
+      {
+        "load": 0.0660193329968024,
+        "first": 0.12226954102516174,
+        "plan": "Core ML plan: Metal GPU preferred for 7/7 Zapformer convolutions\nMetal encoder completed 23/23 Zapformer layers",
+        "warm": [
+          0.04856654201284982,
+          0.04859575000591576,
+          0.04863108298741281,
+          0.048346416995627806,
+          0.04932745799305849
+        ],
+        "batch_cpu": 0.3051659999999998,
+        "transcripts": [
+          "Xin chào các bạn hôm nay chúng ta cùng học tiếng Việt.",
+          "Hôm nay trời rất đẹp bạn có muốn đi dạo cùng mình không?"
+        ],
+        "stream": [
+          0.3240121669950895,
+          0.26655045899678953
+        ],
+        "fast": [
+          0.1550843330041971,
+          0.13706645800266415
+        ],
+        "final": [
+          0.12023212501662783,
+          0.10867620899807662
+        ]
+      },
+      {
+        "load": 0.06753562498488463,
+        "first": 0.12447979199350812,
+        "plan": "Core ML plan: Metal GPU preferred for 7/7 Zapformer convolutions\nMetal encoder completed 23/23 Zapformer layers",
+        "warm": [
+          0.048660875007044524,
+          0.04842462498345412,
+          0.04845070801093243,
+          0.048276209010509774,
+          0.04914137499872595
+        ],
+        "batch_cpu": 0.30795899999998255,
+        "transcripts": [
+          "Xin chào các bạn hôm nay chúng ta cùng học tiếng Việt.",
+          "Hôm nay trời rất đẹp bạn có muốn đi dạo cùng mình không?"
+        ],
+        "stream": [
+          0.3022480419895146,
+          0.26160345901735127
+        ],
+        "fast": [
+          0.1514424159831833,
+          0.1426302079926245
+        ],
+        "final": [
+          0.12101220802287571,
+          0.10930874999030493
+        ]
+      },
+      {
+        "load": 0.09316312498413026,
+        "first": 0.1548168750014156,
+        "plan": "Core ML plan: Metal GPU preferred for 7/7 Zapformer convolutions\nMetal encoder completed 23/23 Zapformer layers",
+        "warm": [
+          0.062129832978826016,
+          0.06326550000812858,
+          0.0625865840120241,
+          0.05908733300748281,
+          0.05682395797339268
+        ],
+        "batch_cpu": 0.4446699999999879,
+        "transcripts": [
+          "Xin chào các bạn hôm nay chúng ta cùng học tiếng Việt.",
+          "Hôm nay trời rất đẹp bạn có muốn đi dạo cùng mình không?"
+        ],
+        "stream": [
+          0.33084316601161845,
+          0.31919129099696875
+        ],
+        "fast": [
+          0.18995029100915417,
+          0.1765412499953527
+        ],
+        "final": [
+          0.14273708401015028,
+          0.12924287500209175
+        ]
+      }
+    ],
+    "hybrid": [
+      {
+        "load": 0.07819791699876077,
+        "first": 0.11835333300405182,
+        "plan": "Core ML plan: ANE preferred for 7/7 Zapformer convolutions\nMetal encoder completed 23/23 Zapformer layers",
+        "warm": [
+          0.052065583993680775,
+          0.053817541018361226,
+          0.07707974998629652,
+          0.07348604200524278,
+          0.05104079199372791
+        ],
+        "batch_cpu": 0.392157000000001,
+        "transcripts": [
+          "Xin chào các bạn hôm nay chúng ta cùng học tiếng Việt.",
+          "Hôm nay trời rất đẹp bạn có muốn đi dạo cùng mình không?"
+        ],
+        "stream": [
+          0.43400500001735054,
+          2.31520412498503
+        ],
+        "fast": [
+          0.4936848750221543,
+          0.30873641700600274
+        ],
+        "final": [
+          0.44284262499422766,
+          0.262300583999604
+        ]
+      },
+      {
+        "load": 0.0749436249898281,
+        "first": 0.2074471249943599,
+        "plan": "Core ML plan: ANE preferred for 7/7 Zapformer convolutions\nMetal encoder completed 23/23 Zapformer layers",
+        "warm": [
+          0.33758787499391474,
+          0.45407850001356564,
+          0.48642937498516403,
+          0.4526928749983199,
+          0.381440167024266
+        ],
+        "batch_cpu": 0.3193809999999999,
+        "transcripts": [
+          "Xin chào các bạn hôm nay chúng ta cùng học tiếng Việt.",
+          "Hôm nay trời rất đẹp bạn có muốn đi dạo cùng mình không?"
+        ],
+        "stream": [
+          1.7644102920021396,
+          1.8605292919964995
+        ],
+        "fast": [
+          0.4112288749893196,
+          0.7933082910021767
+        ],
+        "final": [
+          0.39488325000274926,
+          0.2532612500071991
+        ]
+      },
+      {
+        "load": 0.08292050001909956,
+        "first": 0.3831186669995077,
+        "plan": "Core ML plan: ANE preferred for 7/7 Zapformer convolutions\nMetal encoder completed 23/23 Zapformer layers",
+        "warm": [
+          0.4452433749975171,
+          0.4658414160076063,
+          0.36907462499220856,
+          0.30288575001759455,
+          0.2885249999817461
+        ],
+        "batch_cpu": 0.3501060000000038,
+        "transcripts": [
+          "Xin chào các bạn hôm nay chúng ta cùng học tiếng Việt.",
+          "Hôm nay trời rất đẹp bạn có muốn đi dạo cùng mình không?"
+        ],
+        "stream": [
+          2.1667136670148466,
+          1.3355839170108084
+        ],
+        "fast": [
+          0.9435153329977766,
+          0.7708285419794265
+        ],
+        "final": [
+          0.3266802500002086,
+          0.3963419579959009
+        ]
+      },
+      {
+        "load": 0.07365958299487829,
+        "first": 0.11251741598243825,
+        "plan": "Core ML plan: ANE preferred for 7/7 Zapformer convolutions\nMetal encoder completed 23/23 Zapformer layers",
+        "warm": [
+          0.046230916981585324,
+          0.046379500010516495,
+          0.046320749999722466,
+          0.046285291988169774,
+          0.04621600001701154
+        ],
+        "batch_cpu": 0.2857090000000042,
+        "transcripts": [
+          "Xin chào các bạn hôm nay chúng ta cùng học tiếng Việt.",
+          "Hôm nay trời rất đẹp bạn có muốn đi dạo cùng mình không?"
+        ],
+        "stream": [
+          0.2857325410004705,
+          0.2546677909849677
+        ],
+        "fast": [
+          0.1422060420154594,
+          0.12762991699855775
+        ],
+        "final": [
+          0.10938741700374521,
+          0.09785649998229928
+        ]
+      },
+      {
+        "load": 0.07294379200902767,
+        "first": 0.10915945799206384,
+        "plan": "Core ML plan: ANE preferred for 7/7 Zapformer convolutions\nMetal encoder completed 23/23 Zapformer layers",
+        "warm": [
+          0.04659679200267419,
+          0.04634674999397248,
+          0.04637762502534315,
+          0.04615937499329448,
+          0.04626866598846391
+        ],
+        "batch_cpu": 0.28381000000000256,
+        "transcripts": [
+          "Xin chào các bạn hôm nay chúng ta cùng học tiếng Việt.",
+          "Hôm nay trời rất đẹp bạn có muốn đi dạo cùng mình không?"
+        ],
+        "stream": [
+          0.2878160830005072,
+          0.2524401250120718
+        ],
+        "fast": [
+          0.1418978750007227,
+          0.1309633750061039
+        ],
+        "final": [
+          0.10975391700048931,
+          0.09852779199718498
+        ]
+      },
+      {
+        "load": 0.08432950000860728,
+        "first": 0.11996479201479815,
+        "plan": "Core ML plan: ANE preferred for 7/7 Zapformer convolutions\nMetal encoder completed 23/23 Zapformer layers",
+        "warm": [
+          0.04517416699673049,
+          0.04482904198812321,
+          0.046831290994305164,
+          0.046112042007735,
+          0.04777900001499802
+        ],
+        "batch_cpu": 0.31382999999999583,
+        "transcripts": [
+          "Xin chào các bạn hôm nay chúng ta cùng học tiếng Việt.",
+          "Hôm nay trời rất đẹp bạn có muốn đi dạo cùng mình không?"
+        ],
+        "stream": [
+          0.29696583398617804,
+          0.24991237500216812
+        ],
+        "fast": [
+          0.14708599998266436,
+          0.130489375005709
+        ],
+        "final": [
+          0.10908179101534188,
+          0.0976247499929741
+        ]
+      }
+    ]
+  }
+}

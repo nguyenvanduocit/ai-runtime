@@ -17,28 +17,28 @@
 <text x="652.0" y="358" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="400" text-anchor="middle" fill="#496076">450 ms</text>
 <rect x="781.0" y="141.0" width="1.0" height="189.0" rx="0" fill="#d3dfe6"/>
 <text x="781.0" y="358" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="400" text-anchor="middle" fill="#496076">600 ms</text>
-<text x="36.0" y="168" font-family="Arial, Helvetica, sans-serif" font-size="21" font-weight="400" text-anchor="start" fill="#102336">ONNX baseline</text>
-<rect x="265.0" y="154.0" width="508.0" height="14.0" rx="3" fill="#546e84"/>
-<circle cx="330.8" cy="161" r="8" fill="#ff814a" stroke="white" stroke-width="2"/>
-<text x="253.0" y="167" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="700" text-anchor="end" fill="#b64119">76</text>
-<text x="783.0" y="168" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="700" text-anchor="start" fill="#546e84">591</text>
-<text x="948.0" y="168" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="700" text-anchor="end" fill="#546e84">896 MiB</text>
-<text x="36.0" y="218" font-family="Arial, Helvetica, sans-serif" font-size="21" font-weight="400" text-anchor="start" fill="#102336">Tuned ONNX</text>
-<rect x="265.0" y="204.0" width="481.3" height="14.0" rx="3" fill="#546e84"/>
-<circle cx="333.6" cy="211" r="8" fill="#ff814a" stroke="white" stroke-width="2"/>
-<text x="253.0" y="217" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="700" text-anchor="end" fill="#b64119">80</text>
-<text x="756.3" y="218" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="700" text-anchor="start" fill="#546e84">560</text>
-<text x="948.0" y="218" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="700" text-anchor="end" fill="#546e84">913 MiB</text>
-<text x="36.0" y="268" font-family="Arial, Helvetica, sans-serif" font-size="21" font-weight="400" text-anchor="start" fill="#102336">Previous Rust</text>
-<rect x="265.0" y="254.0" width="412.7" height="14.0" rx="3" fill="#546e84"/>
-<circle cx="335.3" cy="261" r="8" fill="#ff814a" stroke="white" stroke-width="2"/>
-<text x="253.0" y="267" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="700" text-anchor="end" fill="#b64119">82</text>
-<text x="687.7" y="268" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="700" text-anchor="start" fill="#546e84">480</text>
-<text x="948.0" y="268" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="700" text-anchor="end" fill="#546e84">325 MiB</text>
-<text x="36.0" y="318" font-family="Arial, Helvetica, sans-serif" font-size="21" font-weight="700" text-anchor="start" fill="#102336">Current Rust</text>
-<rect x="265.0" y="304.0" width="309.1" height="14.0" rx="3" fill="#007969"/>
-<circle cx="333.8" cy="311" r="8" fill="#ff814a" stroke="white" stroke-width="2"/>
-<text x="253.0" y="317" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="700" text-anchor="end" fill="#b64119">80</text>
-<text x="584.1" y="318" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="700" text-anchor="start" fill="#007969">359</text>
-<text x="948.0" y="318" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="700" text-anchor="end" fill="#007969">306 MiB</text>
+<text x="36.0" y="168" font-family="Arial, Helvetica, sans-serif" font-size="21" font-weight="400" text-anchor="start" fill="#102336">Old · fresh</text>
+<rect x="265.0" y="154.0" width="380.7" height="14.0" rx="3" fill="#546e84"/>
+<circle cx="345.2" cy="161" r="8" fill="#ff814a" stroke="white" stroke-width="2"/>
+<text x="253.0" y="167" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="700" text-anchor="end" fill="#b64119">93</text>
+<text x="655.7" y="168" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="700" text-anchor="start" fill="#546e84">443</text>
+<text x="948.0" y="168" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="700" text-anchor="end" fill="#546e84">303 MiB</text>
+<text x="36.0" y="218" font-family="Arial, Helvetica, sans-serif" font-size="21" font-weight="700" text-anchor="start" fill="#102336">Graph · fresh</text>
+<rect x="265.0" y="204.0" width="296.4" height="14.0" rx="3" fill="#007969"/>
+<circle cx="299.2" cy="211" r="8" fill="#ff814a" stroke="white" stroke-width="2"/>
+<text x="253.0" y="217" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="700" text-anchor="end" fill="#b64119">40</text>
+<text x="571.4" y="218" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="700" text-anchor="start" fill="#007969">345</text>
+<text x="948.0" y="218" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="700" text-anchor="end" fill="#007969">291 MiB</text>
+<text x="36.0" y="268" font-family="Arial, Helvetica, sans-serif" font-size="21" font-weight="400" text-anchor="start" fill="#102336">Old · repeat</text>
+<rect x="265.0" y="254.0" width="339.2" height="14.0" rx="3" fill="#546e84"/>
+<circle cx="342.5" cy="261" r="8" fill="#ff814a" stroke="white" stroke-width="2"/>
+<text x="253.0" y="267" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="700" text-anchor="end" fill="#b64119">90</text>
+<text x="614.2" y="268" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="700" text-anchor="start" fill="#546e84">394</text>
+<text x="948.0" y="268" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="700" text-anchor="end" fill="#546e84">303 MiB</text>
+<text x="36.0" y="318" font-family="Arial, Helvetica, sans-serif" font-size="21" font-weight="700" text-anchor="start" fill="#102336">Graph · repeat</text>
+<rect x="265.0" y="304.0" width="248.1" height="14.0" rx="3" fill="#007969"/>
+<circle cx="274.3" cy="311" r="8" fill="#ff814a" stroke="white" stroke-width="2"/>
+<text x="253.0" y="317" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="700" text-anchor="end" fill="#b64119">11</text>
+<text x="523.1" y="318" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="700" text-anchor="start" fill="#007969">288</text>
+<text x="948.0" y="318" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="700" text-anchor="end" fill="#007969">291 MiB</text>
 </svg>

@@ -2,6 +2,7 @@
 
 import csv
 import json
+import math
 import struct
 import wave
 from html import escape
@@ -10,7 +11,7 @@ from statistics import median
 
 DOC = Path(__file__).resolve().parent
 ROOT = DOC.parent
-TTS = ROOT / "vieneu-tts/benchmarks/m4-interleaved"
+TTS = ROOT / "models/vieneu/benchmarks/m4-metal"
 INK, FAINT, GRID = "#102336", "#496076", "#d3dfe6"
 TEAL, RUST = "#007969", "#b64119"
 NIGHT, WHITE, MINT, GOLD = "#0c1b29", "#f6f9fb", "#53efd0", "#ffb478"
@@ -53,7 +54,7 @@ def header():
     c.text(40, 50, "RUST   /   METAL   /   NEON   /   CUDA", 16, MINT, 700, mono=True)
     c.text(36, 139, "AI Runtime", 76, WHITE, 700)
     c.text(40, 193, "VieNeu TTS    +    TinyASR    +    Clef", 22, "#c6d9e6")
-    with wave.open(str(ROOT / "tinyasr/examples/hai-dang.wav")) as w:
+    with wave.open(str(ROOT / "models/tinyasr/examples/hai-dang.wav")) as w:
         assert w.getsampwidth() == 2 and w.getnchannels() == 1
         n = w.getnframes()
         values = struct.unpack(f"<{n}h", w.readframes(n))
@@ -79,30 +80,30 @@ def synthesis():
     c.text(265, 122, "●  First block", 18, RUST, 700)
     c.text(455, 122, "▬  Full clip", 18, TEAL, 700)
     c.text(948, 122, "Peak RSS", 18, FAINT, 700, "end")
-    for t in range(0, 601, 150):
-        x = 265 + t * 0.86
+    variants = [
+        ("previous", "fresh", "Old · fresh"),
+        ("current", "fresh", "Graph · fresh"),
+        ("previous", "repeat", "Old · repeat"),
+        ("current", "repeat", "Graph · repeat"),
+    ]
+    data = {(r["engine"], r["mode"]): r for r in rows if r["text"] == "medium"}
+    step = max(50, 50 * math.ceil(max(float(r["total_ms"]) for r in data.values()) / 200))
+    scale = 516 / (4 * step)
+    for t in range(0, 4 * step + 1, step):
+        x = 265 + t * scale
         c.box(x, 141, 1, 189, GRID)
         c.text(x, 358, f"{t} ms", 16, FAINT, anchor="middle")
-    for i, (engine, label) in enumerate(
-        [
-            ("onnx", "ONNX baseline"),
-            ("onnx_turbo", "Tuned ONNX"),
-            ("previous", "Previous Rust"),
-            ("current", "Current Rust"),
-        ]
-    ):
-        row = next(
-            r for r in rows if r["engine"] == engine and r["mode"] == "fresh" and r["text"] == "medium"
-        )
+    for i, (engine, mode, label) in enumerate(variants):
+        row = data[engine, mode]
         y = 161 + i * 50
         total, first, rss = [float(row[k]) for k in ("total_ms", "first_ms", "peak_rss_mib")]
-        color = TEAL if i == 3 else "#546e84"
-        c.text(36, y + 7, label, 21, INK, 700 if i == 3 else 400)
-        c.box(265, y - 7, 0.86 * total, 14, color, 3)
-        x = 265 + 0.86 * first
+        color = TEAL if engine == "current" else "#546e84"
+        c.text(36, y + 7, label, 21, INK, 700 if engine == "current" else 400)
+        c.box(265, y - 7, scale * total, 14, color, 3)
+        x = 265 + scale * first
         c.svg.append(f'<circle cx="{x:.1f}" cy="{y}" r="8" fill="#ff814a" stroke="white" stroke-width="2"/>')
         c.text(253, y + 6, fmt(first), 17, RUST, 700, "end")
-        c.text(275 + 0.86 * total, y + 7, fmt(total), 20, color, 700)
+        c.text(275 + scale * total, y + 7, fmt(total), 20, color, 700)
         c.text(948, y + 7, fmt(rss) + " MiB", 20, color, 700, "end")
     c.save("tts")
 
@@ -125,8 +126,15 @@ def pipeline():
 
 
 def recognition():
-    raw = json.loads((DOC / "data/tinyasr.json").read_text())
-    c = Chart(352, "TinyASR · time to first text and time per WAV pair after loading")
+    raw = json.loads((DOC / "data/tinyasr-hybrid.json").read_text())
+    stats = {}
+    for device, rows in raw["runs"].items():
+        first = median(row["first"] for row in rows) * 1000
+        warm = median(t for row in rows for t in row["warm"]) * 1000
+        stats[device] = first, warm
+    tick_ms = 25 * max(1, math.ceil(max(max(pair) for pair in stats.values()) / 75))
+    px = 100 / tick_ms
+    c = Chart(442, "TinyASR · time to first text and time per WAV pair after loading")
     c.heading("02   /   TINYASR VI     •     M4", "One file or a batch?")
     for x, title, sub in [
         (165, "CLI launch to first line", "Mai Anh  ·  3.28 s  ·  n = 6"),
@@ -134,29 +142,24 @@ def recognition():
     ]:
         c.text(x, 125, title, 22, INK, 700)
         c.text(x, 153, sub, 18, FAINT)
-        for tick in (0, 50, 100, 150):
-            c.box(x + tick * 2, 170, 1, 131, GRID)
-            c.text(x + tick * 2, 328, f"{tick} ms", 16, FAINT, anchor="middle")
-    stats = {}
-    for device, rows in raw["runs"].items():
-        first = median(row["first"] for row in rows) * 1000
-        warm = median(t for row in rows for t in row["warm"]) * 1000
-        stats[device] = first, warm
+        for tick in range(0, 4 * tick_ms, tick_ms):
+            c.box(x + tick * px, 170, 1, 221, GRID)
+            c.text(x + tick * px, 418, f"{tick} ms", 16, FAINT, anchor="middle")
     best = [min(values) for values in zip(*stats.values())]
     for i, (device, times) in enumerate(stats.items()):
         y = 190 + 45 * i
         c.text(
             36,
             y + 7,
-            {"cpu": "CPU", "metal": "Metal", "ane": "ANE"}[device],
+            {"cpu": "CPU", "metal": "Metal", "ane": "ANE", "gpu": "GPU", "hybrid": "Hybrid"}[device],
             21,
             INK,
             700,
         )
         for x, t, fastest in zip((165, 590), times, best):
             color = TEAL if t == fastest else "#546e84"
-            c.box(x, y - 9, t * 2, 18, color, 3)
-            c.text(x + t * 2 + 9, y + 7, fmt(t, 1), 19, color, 700)
+            c.box(x, y - 9, t * px, 18, color, 3)
+            c.text(x + t * px + 9, y + 7, fmt(t, 1), 19, color, 700)
     c.save("asr")
 
 
@@ -210,8 +213,10 @@ def latency():
         "VIENEU   /   15 REQUESTS     •     M4",
         "How often did the first block arrive in under 100 ms?",
     )
-    for t in range(0, 251, 50):
-        x = 202 + 2.9 * t
+    maximum = 50 * max(3, math.ceil(max(float(r["first_ms"]) for r in rows) / 50))
+    scale = 725 / maximum
+    for t in range(0, maximum + 1, 50):
+        x = 202 + scale * t
         c.box(x, 117, 2 if t == 100 else 1, 167, RUST if t == 100 else GRID)
         c.text(x, 310, f"{t} ms", 17, RUST if t == 100 else FAINT, anchor="middle")
     for i, key in enumerate(["short", "medium", "long"]):
@@ -220,7 +225,7 @@ def latency():
         c.text(36, y + 6, fmt(float(group[0]["audio_s"]), 2) + " s of audio", 19, INK, 700)
         for j, r in enumerate(group):
             t = float(r["first_ms"])
-            c.box(202 + t * 2.9 - 4, y - 20 + j * 8, 8, 8, TEAL if t < 100 else RUST, 4)
+            c.box(202 + t * scale - 4, y - 20 + j * 8, 8, 8, TEAL if t < 100 else RUST, 4)
     c.save("latency")
 
 

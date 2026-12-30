@@ -1,0 +1,45 @@
+{
+  "voice": "Hải Đăng",
+  "seed": 42,
+  "rounds": 5,
+  "macos": "26.5.2",
+  "inputs": {
+    "short": "Chào bạn, hôm nay bạn thế nào?",
+    "medium": "Xin chào, mình là Hải Đăng. Bạn đang nghe bản thử nghiệm mới, được tạo trực tiếp trên máy Mac mini.",
+    "long": "Sáng nay, khi thành phố còn chưa thức giấc, tôi đi bộ dọc theo bờ sông. Gió thổi nhẹ qua những hàng cây, mang theo mùi cà phê mới pha từ một quán nhỏ nằm ngay bên kia đường.",
+    "warm": "Hẹn gặp bạn vào một ngày đẹp trời."
+  },
+  "workers": {
+    "current": {
+      "sha256": "aeba41e0450840cd6b87073dc6eb5e2635cd2c7489707ca06fa2141ddbfb21b5",
+      "ready_ms": 328.16,
+      "initial": {
+        "text": "medium",
+        "first_ms": 113.883,
+        "block_ms": 160.0,
+        "total_ms": 404.062,
+        "audio_s": 4.96,
+        "x": 12.2754,
+        "pcm_hash": "b87cbfd66ae23147cb3f188c60e8273ed767bd980d19e11fae818c6440c04d9d"
+      },
+      "launch_first_ms": 442.04,
+      "peak_rss_mib": 291.08
+    },
+    "previous": {
+      "sha256": "8b7c6bac4bfd57a0e1abface9d41a7282bc75394dd4e006766490ecffac084fb",
+      "ready_ms": 341.1,
+      "initial": {
+        "text": "medium",
+        "first_ms": 280.381,
+        "block_ms": 160.0,
+        "total_ms": 583.469,
+        "audio_s": 5.12,
+        "x": 8.7751,
+        "pcm_hash": "c45ff1f4ef913895f5566e4df6cce4fb02b1cfed272e8357b3e30bb4b2722eb9"
+      },
+      "launch_first_ms": 621.48,
+      "peak_rss_mib": 303.25
+    }
+  },
+  "interleaved": true
+}
