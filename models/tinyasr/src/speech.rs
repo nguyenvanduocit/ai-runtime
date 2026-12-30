@@ -316,8 +316,10 @@ mod tests {
                 std::fs::File::open("examples/mai-anh.wav").unwrap(),
                 m,
                 beam,
+                true,
             )
             .unwrap()
+            .words
         };
         let refs = [read(&models, 1), read(&models, 4)];
         for (beam, expected) in [1, 4].into_iter().zip(refs) {

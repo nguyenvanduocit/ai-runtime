@@ -21,6 +21,8 @@ From `models/tinyasr/`, pass one or more files to load the model once for the en
 
 The second command prints JSON with the transcript and each word’s start and end times in seconds. The default beam width is four. Use `--fast` for a beam width of one and fewer decoding passes during streaming. This can reduce accuracy. Use `--threads 2` to leave CPU capacity for other applications. Put flags before filenames.
 
+When the voice detector hears speech but the model writes nothing, which happens mostly on short sentences, TinyASR tries again: the audio 1.1 times faster, then 0.9 times, then with a penalty of 0.5 on the decoder's blank. A transcript from a second try has `"uncertain": true` in its JSON (`--text` prints a note on stderr). Show it as unconfirmed. On 21 Common Voice 17 and LSVSC test clips that had come back empty, 16 gained text and 8 of those were within 30% word error; 3 of 1,213 clips without speech (ESC-50 folds 3–5 and synthetic noise) gained a word. Retries apply to WAV files of up to 30 s with the default beam, not to `--fast` or `--stream`. Use `--no-retry` to turn them off.
+
 WAV input supports integer PCM or float32, 1–8 channels and sample rates from 8 to 192 kHz. TinyASR reads blocks and mixes channels down to mono. Memory for transcripts and word timestamps grows with recording length.
 
 ## Metal and ANE

@@ -18,7 +18,7 @@ use std::{
 };
 use tinyasr::{Models, Word};
 
-const HELP: &str = "clef-asr [--device cpu|metal|ane|gpu|hybrid] [--offload none|vad|decoder|both] [--threads N] [--fast] [--text] [--models DIR] [--batch | [--final-only] --stream 16000|48000 | FILE.wav ...]";
+const HELP: &str = "clef-asr [--device cpu|metal|ane|gpu|hybrid] [--offload none|vad|decoder|both] [--threads N] [--fast] [--no-retry] [--text] [--models DIR] [--batch | [--final-only] --stream 16000|48000 | FILE.wav ...]";
 
 fn text(words: &[Word]) -> String {
     let mut text = String::new();
@@ -77,6 +77,7 @@ fn run() -> Result<(), String> {
     let mut speech_mode = String::from("none");
     let mut threads = None;
     let mut fast = false;
+    let mut retry = true;
     let mut plain = false;
     let mut final_only = false;
     let mut dir = None;
@@ -120,6 +121,10 @@ fn run() -> Result<(), String> {
             }
             "--fast" => {
                 fast = true;
+                args.next();
+            }
+            "--no-retry" => {
+                retry = false;
                 args.next();
             }
             "--final-only" => {
@@ -200,29 +205,35 @@ fn run() -> Result<(), String> {
     }
     let recognize = |path: &str| {
         let file = File::open(path).map_err(|e| format!("{path}: {e}"))?;
-        audio::transcribe(BufReader::new(file), &models, beam)
+        audio::transcribe(BufReader::new(file), &models, beam, retry)
     };
-    let result = |path: &str, words: &[Word]| {
-        let mut value = transcript(words);
+    let result = |path: &str, found: &audio::Transcript| {
+        let mut value = transcript(&found.words);
         value["file"] = json!(path);
+        if found.uncertain {
+            value["uncertain"] = json!(true);
+        }
         value
     };
     if files[0] == "--batch" {
         for line in std::io::stdin().lock().lines() {
             let path = line.map_err(|e| e.to_string())?;
             let response = match recognize(&path) {
-                Ok(words) => result(&path, &words),
+                Ok(found) => result(&path, &found),
                 Err(e) => json!({"file":path, "error":e}),
             };
             println!("{response}");
         }
     } else {
         for path in files {
-            let words = recognize(&path)?;
+            let found = recognize(&path)?;
             if plain {
-                println!("{}", text(&words));
+                if found.uncertain {
+                    eprintln!("{path}: uncertain transcript from a second try");
+                }
+                println!("{}", text(&found.words));
             } else {
-                println!("{}", result(&path, &words));
+                println!("{}", result(&path, &found));
             }
         }
     }

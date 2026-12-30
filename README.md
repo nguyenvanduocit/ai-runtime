@@ -55,6 +55,8 @@ Floating-point rounding changed the sampled audio. The same text produced 5.12 s
 
 **When the GPU is busy.** Another local inference job overlapped part of the benchmark. One Hybrid round took 453 ms per pair at the median. A [second run with overlapping GPU work](docs/data/tinyasr-contention.json) favored `--device ane` at **67.2 ms** over Hybrid at **222.2 ms**. Use ANE or CPU if another workload needs the GPU.
 
+**Short sentences that came back empty.** The model sometimes writes nothing for a short sentence the voice detector hears. TinyASR now tries again and marks the result `"uncertain": true`. The unpatched upstream library returned nothing for all of 21 such test clips from real speakers (Common Voice 17 and LSVSC). With retries, 16 gain text and 8 of those are within 30% word error. Of 1,213 clips without speech, 3 gain a word. Retries run only when the first pass is empty. [How the retries work](models/tinyasr/README.md#transcribe-wav-files)
+
 Compare devices within each column. The benchmark uses two synthetic voices and beam width four. CPU, Metal and ANE use four worker threads. GPU and Hybrid use two. Each transcript is checked against the original text, ignoring punctuation and case.
 
 [Input WAVs](models/tinyasr/examples/) · [INT4 packing](models/tinyasr/native/cpu/pack.rs) · [All five configurations](docs/data/tinyasr-hybrid.json) · [Decoder and VAD options](models/tinyasr/README.md#optional-metal-decoder-and-vad)
