@@ -8,6 +8,9 @@ use std::ops::Range;
 const FUSED_LIMIT: usize = 128;
 const NARROW_WEIGHTS: usize = 32 * 4096;
 const MAX_WEIGHTS: usize = 12288 * 4096;
+/// Tokens of one pass. Its chunks share the unpacked weights, and each token takes 160 KB of
+/// working memory.
+const PASS: usize = 2 * CHUNK;
 /// The linear attention state: the memory, then the last three rows of the convolution.
 const MEMORY_BYTES: usize = 4096 * 128 * 4;
 const STATE_BYTES: usize = MEMORY_BYTES + 8192 * 3 * 4;
@@ -27,14 +30,14 @@ fn pieces(range: Range<usize>, cuts: &[usize]) -> Vec<Range<usize>> {
     all
 }
 
-/// Consecutive pieces that one pass reads together, at most [`CHUNK`] tokens.
+/// Consecutive pieces that one pass reads together, at most [`PASS`] tokens.
 fn passes(pieces: &[Range<usize>]) -> Vec<&[Range<usize>]> {
     let mut all = Vec::new();
     let mut rest = pieces;
     while let Some(first) = rest.first() {
         let fits = rest
             .iter()
-            .take_while(|p| p.end - first.start <= CHUNK)
+            .take_while(|p| p.end - first.start <= PASS)
             .count();
         let (pass, later) = rest.split_at(fits);
         all.push(pass);
@@ -485,7 +488,7 @@ mod tests {
     }
 
     #[test]
-    fn a_pass_joins_pieces_up_to_a_chunk() {
+    fn a_pass_joins_pieces_up_to_two_chunks() {
         // The ends of the pieces of each pass.
         let ends = |range, cuts: &[usize]| -> Vec<Vec<usize>> {
             passes(&pieces(range, cuts))
@@ -494,9 +497,9 @@ mod tests {
                 .collect()
         };
         assert_eq!(ends(0..300, &[0, 40, 300]), [vec![40, 300]]);
-        assert_eq!(ends(7..1100, &[1031]), [[519], [1031], [1100]]);
-        assert_eq!(ends(0..700, &[40, 512]), [vec![40, 512], vec![700]]);
-        assert_eq!(ends(0..513, &[1]), [[1], [513]]);
+        assert_eq!(ends(7..1100, &[1031]), [vec![519, 1031], vec![1100]]);
+        assert_eq!(ends(0..1025, &[40]), [vec![40, 552], vec![1025]]);
+        assert_eq!(ends(0..1025, &[1024]), [vec![512, 1024], vec![1025]]);
         assert!(ends(5..5, &[5]).is_empty());
     }
 
@@ -732,7 +735,7 @@ mod tests {
     fn cuts_inside_a_pass_change_no_bit() {
         let c = small_model();
         let image = PromptMultimodal::build(420, vec![crate::vision::tests::image(60)]);
-        let cases: [(usize, usize, &[usize], Option<&PromptMultimodal>); 9] = [
+        let cases: [(usize, usize, &[usize], Option<&PromptMultimodal>); 11] = [
             // 40, 128, 129 and 103 rows: both sides of the kernel switch in one pass.
             (0, 400, &[40, 168, 297], None),
             // Two pieces that both unpack the weights.
@@ -741,6 +744,9 @@ mod tests {
             (0, 700, &[511], None),
             (0, 700, &[512], None),
             (0, 700, &[513], None),
+            // Around the end of a pass.
+            (0, 1200, &[1023], None),
+            (0, 1200, &[1025], None),
             // At the start and the end of a pass, one token in, and one before the end.
             (30, 330, &[30, 31, 329, 330], None),
             // A long state read on from a cached start.
@@ -809,5 +815,6 @@ mod tests {
         };
         // Two recurrent layers of 8 matrices and an attention layer of 7.
         assert_eq!(count(&mut reading, 1..400, &[200]), (23, 1));
+        assert_eq!(count(&mut reading, 400..1400, &[]), (23, 1));
     }
 }
