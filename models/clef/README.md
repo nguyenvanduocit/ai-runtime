@@ -2,7 +2,7 @@
 
 ![Clef on M4. Reusing 674 of 951 tokens reduced server latency from 4.238 to 1.340 seconds.](../../docs/figures/clef.svg)
 
-**When the questions change, keep the shared description at the start of `state`.** Clef 0.2.0 reuses a byte-identical request and its answer, the system prefix, matching images and up to four intermediate checkpoints for long states. Each additional checkpoint costs about 50 MB of state. Image content and placement must also match for reuse. Check `usage.cached_tokens` for the number of reused tokens and `usage.latency_ms` for server processing time. Call `POST /v1/cache/clear` to reset the cache between measurements.
+**When the questions change, keep the shared description at the start of `state`.** Clef 0.2.0 reuses a byte-identical request and its answer, the system prefix, matching images and up to four intermediate checkpoints for long states. Each additional checkpoint costs about 50 MB of state. On a Mac they are copied inside the pass that reads the prompt, so a checkpoint does not split the prompt into padded pieces. Image content and placement must also match for reuse. Check `usage.cached_tokens` for the number of reused tokens and `usage.latency_ms` for server processing time. Call `POST /v1/cache/clear` to reset the cache between measurements.
 
 [Metal benchmark method](../../docs/README.md#clef) · [12 paired requests](../../docs/data/clef.json) · [CUDA kernel selection](../../README.md#cuda)
 

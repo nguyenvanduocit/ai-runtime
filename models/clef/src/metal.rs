@@ -18,11 +18,6 @@ unsafe extern "C" {
         parts: *mut *mut u8,
     ) -> *mut c_void;
     fn clef_release(buffer: *mut c_void);
-    fn clef_clone_states(
-        metal: *mut c_void,
-        states: *const *mut c_void,
-        count: usize,
-    ) -> *mut c_void;
     fn clef_restore_states(
         metal: *mut c_void,
         snapshot: *mut c_void,
@@ -66,6 +61,14 @@ impl Projection {
 
 /// Copies of the recurrent states and attention caches.
 pub(crate) struct Snapshot(NonNull<c_void>);
+
+impl Snapshot {
+    /// # Safety
+    /// `handle` is a snapshot of `clef_forward` that nothing else releases.
+    pub(crate) unsafe fn new(handle: *mut c_void) -> Option<Self> {
+        NonNull::new(handle).map(Self)
+    }
+}
 
 impl Drop for Snapshot {
     fn drop(&mut self) {
@@ -121,12 +124,6 @@ impl Metal {
         NonNull::new(handle)
             .map(|handle| Packed { handle })
             .ok_or_else(|| "out of GPU memory uploading the weights".into())
-    }
-
-    pub(crate) fn clone_states(&self, states: &[*mut c_void]) -> Option<Snapshot> {
-        // SAFETY: every element is a live buffer of this device.
-        let handle = unsafe { clef_clone_states(self.handle(), states.as_ptr(), states.len()) };
-        NonNull::new(handle).map(Snapshot)
     }
 
     pub(crate) fn restore_states(&self, snapshot: &Snapshot, states: &[*mut c_void]) -> bool {

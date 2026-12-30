@@ -84,9 +84,19 @@ unsafe extern "C" {
         x: *const f32,
         count: usize,
         out: *mut f32,
+        cuts: *const u32,
+        cut_count: usize,
+        snapshots: *mut *mut c_void,
         error: *mut c_char,
         capacity: usize,
     ) -> bool;
+}
+
+/// Which half of its Q/K history each layer uses.
+#[cfg(not(windows))]
+fn qk_slots(layers: &[LayerDesc]) -> Vec<u32> {
+    // SAFETY: the descriptors point into the layers of the model that is running them.
+    layers.iter().map(|l| unsafe { *l.qk_slot }).collect()
 }
 
 struct Layer {
@@ -296,26 +306,6 @@ impl Qwen35 {
     }
 
     #[cfg(not(windows))]
-    pub(crate) fn snapshot_prompt(&self, c: &Checkpoint, pos: usize) -> Option<Qwen35PromptSnap> {
-        if self.layers.iter().any(|l| l.state.is_null()) {
-            return None;
-        }
-        // Full-attention caches only grow, so only the recurrent states need a copy.
-        let states: Vec<_> = self
-            .layers
-            .iter()
-            .filter(|l| l.is_linear)
-            .map(|l| l.state)
-            .collect();
-        Some(Qwen35PromptSnap {
-            pos,
-            rope_delta: self.rope_delta,
-            states: c.gpu().ok()?.clone_states(&states)?,
-            qk_slots: self.layers.iter().map(|l| l.qk_slot).collect(),
-        })
-    }
-
-    #[cfg(not(windows))]
     pub(crate) fn restore_prompt_snapshot(
         &mut self,
         c: &Checkpoint,
@@ -342,13 +332,16 @@ impl Qwen35 {
     }
 
     /// Final normalized state of every token of a chunk that starts at `start_pos`,
-    /// `tokens.len() * hidden` values, for heads that read the sequence.
+    /// `tokens.len() * hidden` values, for heads that read the sequence. On a Mac the pass also
+    /// takes a snapshot at each of the ascending positions `cuts` it goes through.
     pub(crate) fn hidden_states(
         &mut self,
         c: &Checkpoint,
         tokens: &[u32],
         start_pos: usize,
         mm: Option<&PromptMultimodal>,
+        #[cfg(not(windows))] cuts: &[usize],
+        #[cfg(not(windows))] snapshots: &mut Vec<Qwen35PromptSnap>,
     ) -> Result<Vec<f32>, String> {
         let hidden = self.shape.hidden as usize;
         let mut rows = vec![0.0; tokens.len() * hidden];
@@ -411,9 +404,18 @@ impl Qwen35 {
                         .as_ref()
                         .map_or(ptr::null(), |positions| positions.as_ptr()),
                 };
+                let end = start + chunk.len();
+                let here: Vec<_> = cuts
+                    .iter()
+                    .copied()
+                    .filter(|&at| at > start && at <= end)
+                    .collect();
+                let places: Vec<_> = here.iter().map(|&at| (at - start) as u32).collect();
+                let mut copies = vec![ptr::null_mut(); here.len()];
                 let mut error = [0u8; 4096];
                 // SAFETY: the descriptors point into `self.layers`, which outlives the call;
-                // `x` holds `chunk.len()` rows and `out` has room for as many.
+                // `x` holds `chunk.len()` rows and `out` has room for as many;
+                // `copies` has a place for each cut.
                 let ok = unsafe {
                     clef_forward(
                         gpu.handle(),
@@ -423,6 +425,9 @@ impl Qwen35 {
                         x.as_ptr(),
                         chunk.len(),
                         out.as_mut_ptr(),
+                        places.as_ptr(),
+                        places.len(),
+                        copies.as_mut_ptr(),
                         error.as_mut_ptr().cast(),
                         error.len(),
                     )
@@ -430,11 +435,20 @@ impl Qwen35 {
                 if !ok {
                     return Err(metal_error(&error));
                 }
+                for (pos, copy) in here.into_iter().zip(copies) {
+                    // SAFETY: the pass handed over the snapshots it took.
+                    let states = unsafe { Snapshot::new(copy) }.ok_or("missing snapshot")?;
+                    snapshots.push(Qwen35PromptSnap {
+                        pos,
+                        rope_delta: mm.map_or(self.rope_delta, |m| m.rope_delta_at(pos)),
+                        states,
+                        qk_slots: qk_slots(&descs),
+                    });
+                }
             }
         }
         if let Some(m) = mm {
-            let end = start_pos + tokens.len();
-            self.rope_delta = (m.mrope_at(end)[0] as i64 - end as i64) as i32;
+            self.rope_delta = m.rope_delta_at(start_pos + tokens.len());
         }
         Ok(rows)
     }

@@ -309,6 +309,11 @@ impl PromptMultimodal {
         }
     }
 
+    /// How far the rotary position is from the sequence position at `pos`.
+    pub fn rope_delta_at(&self, pos: usize) -> i32 {
+        (self.mrope_at(pos)[0] as i64 - pos as i64) as i32
+    }
+
     /// True if any token in `[start .. start + len)` has non-uniform `[t, h, w]` or differs
     /// from the model's current scalar RoPE position `pos + current_rope_delta`.
     pub fn chunk_needs_mrope(&self, start: usize, len: usize, current_rope_delta: i32) -> bool {

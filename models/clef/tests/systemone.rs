@@ -121,6 +121,21 @@ fn decisions_and_prompt_reuse() {
             json!(format!("Is anyone present{}?", " now".repeat(n * 7)));
         assert_eq!(ask(&req)["answers"]["room"]["choice"], "awake", "{n}");
     }
+    // A state read in several passes: places on the way stay usable, and the end is still seen.
+    let filler = "The room has a table and chairs. ".repeat(330);
+    req["state"] = json!(format!("{filler}The room is empty and dark."));
+    let empty = ask(&req);
+    assert!(empty["usage"]["input_tokens"].as_u64().unwrap() > 2560);
+    assert_eq!(empty["answers"]["room"]["choice"], "empty");
+    req["state"] = json!(format!(
+        "{filler}The room is lit, and a woman is reading there."
+    ));
+    let lit = ask(&req);
+    assert!(
+        lit["usage"]["cached_tokens"].as_u64().unwrap() >= 2048,
+        "{lit}"
+    );
+    assert_eq!(lit["answers"]["room"]["choice"], "awake");
     // One opaque red RGB pixel. Exercise resizing, the vision tower and image prefix reuse.
     let image = json!({
         "model":"clef-flash","state":"Look at the image.",

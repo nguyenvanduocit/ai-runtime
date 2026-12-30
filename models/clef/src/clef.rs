@@ -727,7 +727,8 @@ impl JointHead {
     }
 
     /// `earlier` is [`Self::remember`] of the first rows, `hidden` the raw states of the rest,
-    /// which must cover every question and option.
+    /// which must cover every question and option. Also returns what [`Self::remember`] would of
+    /// all of them.
     fn score(
         &self,
         encoded: &Encoded,
@@ -735,7 +736,7 @@ impl JointHead {
         earlier: Option<&Tensor>,
         hidden: Vec<f32>,
         mut output_row: impl FnMut(u32) -> Result<Vec<f32>, String>,
-    ) -> Result<Vec<Vec<f32>>, String> {
+    ) -> Result<(Vec<Vec<f32>>, Tensor), String> {
         let (len, skip) = (encoded.ids.len(), earlier.map_or(0, |m| m.rows));
         if skip >= len || hidden.len() != (len - skip) * self.hidden_size {
             return Err("backbone hidden states do not match the head".into());
@@ -867,10 +868,11 @@ impl JointHead {
         }
         run.finish()?;
         let scores = logits.read()?;
-        Ok(groups
+        let scores = groups
             .into_iter()
             .map(|(start, rows)| scores[start..start + rows].to_vec())
-            .collect())
+            .collect();
+        Ok((scores, memory))
     }
 }
 
@@ -885,6 +887,8 @@ const HELD_BACK: usize = 4;
 const STOPS: usize = 4;
 /// Places in a state are multiples of what the backbone reads in one pass.
 const STOP: usize = 512;
+/// Raw backbone states are held for at most about this many state tokens at a time.
+const AT_ONCE: usize = 4 * STOP;
 
 /// What was read for the last request, kept so that the next one reads only what differs:
 /// more questions about the same images and state, the same state changed from some point on,
@@ -952,18 +956,19 @@ pub fn decide<'a>(
         .chain([keep])
         .collect();
     ends.sort_unstable();
-    for end in ends {
-        if end <= read {
-            continue;
-        }
-        let rows = decoder.hidden_states(&prefix[read..end])?;
+    ends.dedup();
+    ends.retain(|&end| end > cached);
+    // The end of a long state is read together with the questions, the rest before them.
+    while keep - read > AT_ONCE {
+        let (rows, taken) = decoder.hidden_states(&prefix[read..read + AT_ONCE], &ends)?;
         memory = Some(head.remember(memory.as_ref(), rows)?);
-        read = end;
-        points.extend(decoder.snapshot_prompt());
+        points.extend(taken);
+        read += AT_ONCE;
     }
+    let (hidden, taken) = decoder.hidden_states(&encoded.ids[read..], &ends)?;
+    points.extend(taken);
     points.retain(|p| p.pos == keep || fixed.contains(&p.pos) || p.pos.is_multiple_of(apart));
-    let hidden = decoder.hidden_states(&encoded.ids[keep..])?;
-    let logits = head.score(encoded, request, memory.as_ref(), hidden, |t| {
+    let (logits, memory) = head.score(encoded, request, memory.as_ref(), hidden, |t| {
         decoder.output_row(t)
     })?;
     let answer = response(request, encoded, logits, cached)?;
@@ -974,7 +979,7 @@ pub fn decide<'a>(
         images,
         prefix: prefix.to_vec(),
         points,
-        memory,
+        memory: Some(memory.slice_rows(0, keep)),
     });
     Ok(answer)
 }

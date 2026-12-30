@@ -11,7 +11,7 @@
 #pragma clang diagnostic ignored "-Wunguarded-availability-new"
 #pragma clang diagnostic ignored "-Wunguarded-availability"
 
-enum { SimdWidth = 32, MaxLayers = 128, Chunk = 512, UniformBytes = 2 << 20 };
+enum { SimdWidth = 32, MaxLayers = 128, MaxCuts = 16, Chunk = 512, UniformBytes = 2 << 20 };
 // Tokens from which FP16 tiles are faster, as measured on an M4: 4 take 62 ms without and 68 with,
 // 5 take 90 and 69, 15 take 744 and 94.
 enum { HalfFrom = 5 };
@@ -173,28 +173,34 @@ void *clef_new_4bit(void *metal, size_t bytes, size_t params, uint8_t **parts) {
     }
 }
 
+// Keeps a state for the next decoder or snapshot that needs one of the same size.
+static void recycle(id<MTLBuffer> buffer) {
+    ClefMetal *m = current;
+    const size_t cap = (size_t)2 << 30;
+    if (m && m->pool.count < 256 && buffer.length <= cap && m->pool_bytes <= cap - buffer.length) {
+        [m->pool addObject:buffer];
+        m->pool_bytes += buffer.length;
+    } else {
+        forget(buffer);
+    }
+}
+
 // Releases a buffer or a snapshot.
 void clef_release(void *object) {
     @autoreleasepool {
         if (!object) return;
         id owned = (__bridge_transfer id)object;
-        if ([owned conformsToProtocol:@protocol(MTLBuffer)]) forget(owned);
+        if ([owned conformsToProtocol:@protocol(MTLBuffer)]) {
+            forget(owned);
+        } else {
+            for (id<MTLBuffer> buffer in (NSArray *)owned) recycle(buffer);
+        }
     }
 }
 
-// A state of an ended decoder is kept for the next one of the same size.
 void clef_recycle_state(void *state) {
     @autoreleasepool {
-        if (!state) return;
-        id<MTLBuffer> buffer = (__bridge_transfer id<MTLBuffer>)state;
-        ClefMetal *m = current;
-        const size_t cap = (size_t)2 << 30;
-        if (m && m->pool.count < 32 && buffer.length <= cap && m->pool_bytes <= cap - buffer.length) {
-            [m->pool addObject:buffer];
-            m->pool_bytes += buffer.length;
-        } else {
-            forget(buffer);
-        }
+        if (state) recycle((__bridge_transfer id<MTLBuffer>)state);
     }
 }
 
@@ -223,22 +229,6 @@ static bool run_copies(ClefMetal *m, NSArray<id<MTLBuffer>> *from, NSArray<id<MT
     [command commit];
     [command waitUntilCompleted];
     return command.status == MTLCommandBufferStatusCompleted;
-}
-
-void *clef_clone_states(void *metal, void *const *states, size_t count) {
-    @autoreleasepool {
-        ClefMetal *m = (__bridge ClefMetal *)metal;
-        NSMutableArray<id<MTLBuffer>> *sources = [NSMutableArray array], *copies = [NSMutableArray array];
-        for (size_t i = 0; i < count; ++i) {
-            id<MTLBuffer> source = (__bridge id<MTLBuffer>)states[i];
-            id<MTLBuffer> copy = [m->device newBufferWithLength:source.length options:MTLResourceStorageModePrivate];
-            if (!copy) return NULL;
-            [sources addObject:source];
-            [copies addObject:copy];
-        }
-        if (!count || !run_copies(m, sources, copies)) return NULL;
-        return (__bridge_retained void *)copies;
-    }
 }
 
 bool clef_restore_states(void *metal, void *snapshot, void *const *states, size_t count) {
@@ -481,6 +471,25 @@ static void add_norm(ClefMetal *m, const Shape *s, size_t offset, id<MTLBuffer> 
     groups(m, count, 1, 256);
 }
 
+// Where a pass copies the recurrent states on its way: after `at[i]` of its tokens, to `copies[i]`,
+// one buffer per linear layer. Stopping the pass there instead would pad two chunks, not one.
+typedef struct {
+    size_t count;
+    const uint32_t *at;
+    NSMutableArray<id<MTLBuffer>> *__strong *copies;
+} Cuts;
+
+// Copy part of a state between the kernels that change it.
+static void copy_state(ClefMetal *m, id<MTLBuffer> state, id<MTLBuffer> copy, size_t from, size_t to) {
+    [m->enc barrierAfterEncoderStages:MTLStageDispatch
+                  beforeEncoderStages:MTLStageBlit
+                    visibilityOptions:MTL4VisibilityOptionDevice];
+    [m->enc copyFromBuffer:state sourceOffset:from toBuffer:copy destinationOffset:from size:to - from];
+    [m->enc barrierAfterEncoderStages:MTLStageBlit
+                  beforeEncoderStages:MTLStageDispatch
+                    visibilityOptions:MTL4VisibilityOptionDevice];
+}
+
 static AttentionShape linear_shape(const Shape *s) {
     return (AttentionShape){s->linear_nk, s->linear_nv, s->linear_dk, s->linear_dv, s->conv_kernel,
                             0, 0, s->eps, 1.0f, 0};
@@ -566,7 +575,8 @@ static bool arena_fits(ClefMetal *m, const Shape *s, size_t count, char *error, 
 // ---------------------------------------------------------------- forward
 
 static void linear_attention(ClefMetal *m, const Run *run, const LayerDesc *layer, id<MTLBuffer> aux,
-                             id<MTLBuffer> state, uint32_t *qk, size_t count, bool half) {
+                             id<MTLBuffer> state, uint32_t *qk, size_t count, bool half,
+                             const Cuts *cuts, NSUInteger slot) {
     const Shape *s = &run->shape;
     Arena *a = &m->arena;
     project(m, &layer->attention[0], a->h, half, a->qkv, count);
@@ -594,18 +604,26 @@ static void linear_attention(ClefMetal *m, const Run *run, const LayerDesc *laye
         groups(m, s->linear_nv, 1, 512);
         *qk = next;
         barrier(m);
+        if (cuts->count) copy_state(m, state, cuts->copies[0][slot], 0, state.length);
         return;
     }
     uint32_t channels = 2 * s->linear_nk * s->linear_dk + s->linear_nv * s->linear_dv;
-    uint32_t window[4] = {(uint32_t)count, *qk, *qk, 0};
-    use(m, m->p.delta_conv);
-    bytes(m, 0, &shape, sizeof(shape));
-    bind(m, 1, state, 0);
-    bind(m, 2, aux, weights);
-    bind(m, 3, a->qkv, 0);
-    bytes(m, 4, window, sizeof(window));
-    bind(m, 5, a->invalid, 0);
-    threads(m, channels, 1, MIN((size_t)256, (size_t)channels));
+    // The state is the memory, then the convolution history.
+    size_t history = (size_t)s->linear_nv * s->linear_dv * s->linear_dk * sizeof(float);
+    for (size_t part = 0, from = 0; from < count; ++part) {
+        size_t to = part < cuts->count ? cuts->at[part] : count;
+        uint32_t window[4] = {(uint32_t)(to - from), *qk, *qk, 0};
+        use(m, m->p.delta_conv);
+        bytes(m, 0, &shape, sizeof(shape));
+        bind(m, 1, state, 0);
+        bind(m, 2, aux, weights);
+        bind(m, 3, a->qkv, from * channels * sizeof(float));
+        bytes(m, 4, window, sizeof(window));
+        bind(m, 5, a->invalid, 0);
+        threads(m, channels, 1, MIN((size_t)256, (size_t)channels));
+        if (part < cuts->count) copy_state(m, state, cuts->copies[part][slot], history, state.length);
+        from = to;
+    }
     barrier(m);
 
     use(m, m->p.delta_prepare);
@@ -618,15 +636,21 @@ static void linear_attention(ClefMetal *m, const Run *run, const LayerDesc *laye
     groups(m, 2 * (size_t)s->linear_nk + s->linear_nv, count, SimdWidth);
     barrier(m);
 
-    uint32_t span = (uint32_t)count;
-    use(m, m->p.delta_update);
-    bytes(m, 0, &shape, sizeof(shape));
-    bind(m, 1, state, 0);
-    bind(m, 2, a->qkv, 0);
-    bind(m, 3, a->b, 0);
-    bind(m, 4, a->a, 0);
-    bytes(m, 5, &span, sizeof(span));
-    groups(m, (size_t)s->linear_nv * (s->linear_dv / 4), 1, SimdWidth);
+    for (size_t part = 0, from = 0; from < count; ++part) {
+        size_t to = part < cuts->count ? cuts->at[part] : count;
+        uint32_t span = (uint32_t)(to - from);
+        size_t heads = from * s->linear_nv * sizeof(float);
+        use(m, m->p.delta_update);
+        bytes(m, 0, &shape, sizeof(shape));
+        bind(m, 1, state, 0);
+        bind(m, 2, a->qkv, from * channels * sizeof(float));
+        bind(m, 3, a->b, heads);
+        bind(m, 4, a->a, heads);
+        bytes(m, 5, &span, sizeof(span));
+        groups(m, (size_t)s->linear_nv * (s->linear_dv / 4), 1, SimdWidth);
+        if (part < cuts->count) copy_state(m, state, cuts->copies[part][slot], 0, history);
+        from = to;
+    }
     barrier(m);
 
     use(m, m->p.delta_gate);
@@ -701,7 +725,7 @@ static void full_attention(ClefMetal *m, const Run *run, const LayerDesc *layer,
 }
 
 static void layer_pass(ClefMetal *m, const Run *run, const LayerDesc *layer, id<MTLBuffer> state,
-                       uint32_t *qk, bool first, size_t count) {
+                       uint32_t *qk, bool first, size_t count, const Cuts *cuts, NSUInteger slot) {
     const Shape *s = &run->shape;
     Arena *a = &m->arena;
     id<MTLBuffer> aux = (__bridge id<MTLBuffer>)layer->aux;
@@ -714,7 +738,7 @@ static void layer_pass(ClefMetal *m, const Run *run, const LayerDesc *layer, id<
     if (half) cast_half(m, a->h, s->hidden, count);
 
     if (layer->is_linear) {
-        linear_attention(m, run, layer, aux, state, qk, count, half);
+        linear_attention(m, run, layer, aux, state, qk, count, half, cuts, slot);
         if (half) cast_half(m, a->z_rot, (size_t)s->linear_nv * s->linear_dv, count);
         project(m, &layer->attention[4], a->z_rot, half, a->attn_out, count);
     } else {
@@ -745,12 +769,18 @@ static void layer_pass(ClefMetal *m, const Run *run, const LayerDesc *layer, id<
 }
 
 // Run `count` tokens with embeddings `x` through every layer and write their final states to `out`.
+// `snapshots` gets the recurrent states after each of the `cut_count` ascending token counts `cuts`.
 bool clef_forward(void *metal, const Run *run, const LayerDesc *layers, size_t layer_count,
-                  const float *x, size_t count, float *out, char *error, size_t capacity) {
+                  const float *x, size_t count, float *out, const uint32_t *cuts, size_t cut_count,
+                  void **snapshots, char *error, size_t capacity) {
     @autoreleasepool {
         ClefMetal *m = (__bridge ClefMetal *)metal;
         const Shape *s = &run->shape;
-        if (!count || count > Chunk || !layer_count || layer_count > MaxLayers) {
+        bool ordered = cut_count <= MaxCuts;
+        for (size_t i = 0; i < cut_count && ordered; ++i) {
+            ordered = cuts[i] > (i ? cuts[i - 1] : 0) && cuts[i] <= count;
+        }
+        if (!count || count > Chunk || !layer_count || layer_count > MaxLayers || !ordered) {
             report(error, capacity, @"Invalid dispatch size");
             return false;
         }
@@ -790,14 +820,29 @@ bool clef_forward(void *metal, const Run *run, const LayerDesc *layers, size_t l
             states[l] = state_memory(m, (__bridge id<MTLBuffer>)*layers[l].state, shape);
             allocated = states[l] != nil;
         }
+        NSMutableArray<id<MTLBuffer>> *copies[MaxCuts] = {nil};
+        for (size_t i = 0; i < cut_count; ++i) {
+            copies[i] = [NSMutableArray array];
+            for (size_t l = 0; l < layer_count && allocated; ++l) {
+                if (!layers[l].is_linear) continue;
+                id<MTLBuffer> copy = pool_take(m, states[l].length);
+                allocated = copy != nil;
+                if (!copy) break;
+                resident_address(m, copy);
+                [copies[i] addObject:copy];
+            }
+        }
+        const Cuts places = {cut_count, cuts, copies};
         [m->enc barrierAfterEncoderStages:MTLStageBlit
                       beforeEncoderStages:MTLStageDispatch
                         visibilityOptions:MTL4VisibilityOptionDevice];
 
         uint32_t qk[MaxLayers] = {0};
+        NSUInteger slot = 0;
         for (size_t l = 0; l < layer_count && allocated; ++l) {
             qk[l] = *layers[l].qk_slot;
-            layer_pass(m, run, &layers[l], states[l], &qk[l], l == 0, count);
+            layer_pass(m, run, &layers[l], states[l], &qk[l], l == 0, count, &places, slot);
+            slot += layers[l].is_linear ? 1 : 0;
         }
         if (allocated) {
             // The last MLP residual and the final norm, straight into the shared buffer.
@@ -827,6 +872,9 @@ bool clef_forward(void *metal, const Run *run, const LayerDesc *layers, size_t l
             for (size_t l = 0; l < layer_count; ++l) {
                 if (states[l] && states[l] != (__bridge id<MTLBuffer>)*layers[l].state) forget(states[l]);
             }
+            for (size_t i = 0; i < cut_count; ++i) {
+                for (id<MTLBuffer> copy in copies[i]) forget(copy);
+            }
             return false;
         }
         for (size_t l = 0; l < layer_count; ++l) {
@@ -838,8 +886,12 @@ bool clef_forward(void *metal, const Run *run, const LayerDesc *layers, size_t l
         }
         if (*(const uint32_t *)a->invalid.contents) {
             report(error, capacity, @"non-finite value in the GPU pass");
+            for (size_t i = 0; i < cut_count; ++i) {
+                for (id<MTLBuffer> copy in copies[i]) recycle(copy);
+            }
             return false;
         }
+        for (size_t i = 0; i < cut_count; ++i) snapshots[i] = (__bridge_retained void *)copies[i];
         memcpy(out, a->x_stage.contents, x_bytes);
         return true;
     }
