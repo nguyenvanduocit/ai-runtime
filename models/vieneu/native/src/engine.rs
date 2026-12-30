@@ -7,7 +7,7 @@ use crate::{
     transformer::{H, Transformer, VERIFY},
 };
 use sea_g2p_rs::{g2p::G2PEngine, lang::vi::Normalizer};
-use std::{cell::RefCell, collections::HashMap, io};
+use std::{cell::RefCell, cmp::Ordering, collections::HashMap, io};
 use tokenizers::Tokenizer;
 use vieneu_sampler::{apple::project, sample};
 
@@ -176,6 +176,30 @@ fn chunks(text: &str) -> Vec<String> {
         }
     }
     result
+}
+const EOS: usize = 6;
+/// Whether EOS scores highest of all text tokens. The last row wins a tie.
+/// The scan stops at the first row that beats EOS and tries the previous one
+/// first, so a speech frame rarely scores all rows.
+fn ended(text: &[f32], local: &[f32], rival: &mut usize) -> bool {
+    let rows = text.as_chunks::<H>().0;
+    let score = |id: usize| rows[id].iter().zip(local).map(|(x, y)| x * y).sum::<f32>();
+    let target = score(EOS);
+    let beats = |id: usize| match score(id).total_cmp(&target) {
+        Ordering::Less => false,
+        Ordering::Equal => id > EOS,
+        Ordering::Greater => true,
+    };
+    if beats(*rival) {
+        return false;
+    }
+    match (0..rows.len()).find(|&id| beats(id)) {
+        Some(id) => {
+            *rival = id;
+            false
+        }
+        None => true,
+    }
 }
 impl<'a> Engine<'a> {
     pub fn new(w: &'a Weights) -> Self {
@@ -367,6 +391,7 @@ impl<'a> Engine<'a> {
                         crate::check::end();
                         previous.remember(voice, ids.get_ids(), hidden);
                     }
+                    let mut rival = 0;
                     for step in 0..cap {
                         #[cfg(test)]
                         crate::check::begin();
@@ -378,22 +403,7 @@ impl<'a> Engine<'a> {
                         slots[H..].copy_from_slice(self.word(5));
                         a.rollback(0);
                         profile.time(Stage::Acoustic, || a.run(&mut slots));
-                        let eos = self
-                            .text
-                            .as_chunks::<H>()
-                            .0
-                            .iter()
-                            .enumerate()
-                            .map(|(id, row)| {
-                                (
-                                    id,
-                                    row.iter().zip(&slots[..H]).map(|(x, y)| x * y).sum::<f32>(),
-                                )
-                            })
-                            .max_by(|a, b| a.1.total_cmp(&b.1))
-                            .unwrap()
-                            .0
-                            == 6;
+                        let eos = ended(self.text, &slots[..H], &mut rival);
                         let mut codes = [0; 16];
                         codes[0] = profile.time(Stage::Sample, || {
                             self.choose(0, &slots[H..], &draft.current, &mut rng)
@@ -487,6 +497,47 @@ mod tests {
         assert!(!p.matches("Hải Đăng", &[1, 2, 3]));
         assert!(!p.matches("Mai Anh", &[1, 2, 4]));
         assert!(!p.matches("Mai Anh", &[1, 2]));
+    }
+
+    #[test]
+    fn early_exit_matches_full_scan() {
+        // One nonzero column makes each score equal to that weight.
+        let check = |scores: &[f32], rival: &mut usize| {
+            let mut text = vec![0.; scores.len() * H];
+            for (row, &s) in text.as_chunks_mut::<H>().0.iter_mut().zip(scores) {
+                row[3] = s;
+            }
+            let mut local = [0.; H];
+            local[3] = 1.;
+            let best = scores
+                .iter()
+                .enumerate()
+                .max_by(|a, b| a.1.total_cmp(b.1))
+                .unwrap()
+                .0;
+            assert_eq!(ended(&text, &local, rival), best == EOS, "{scores:?}");
+            best == EOS
+        };
+        let mut rng = Rng::new(7);
+        let mut rival = 0;
+        let mut ends = 0;
+        for _ in 0..2000 {
+            // Few distinct values, so ties on both sides of EOS are common.
+            let mut scores: Vec<f32> = (0..12).map(|_| (rng.next() % 5) as f32 - 2.).collect();
+            scores[EOS] += (rng.next() % 3) as f32;
+            ends += usize::from(check(&scores, &mut rival));
+        }
+        assert!((200..1800).contains(&ends));
+        let mut scores = [0.; 12];
+        scores[EOS] = 1.;
+        assert!(check(&scores, &mut rival));
+        scores[11] = 1.;
+        assert!(!check(&scores, &mut rival));
+        scores[11] = f32::NAN;
+        assert!(!check(&scores, &mut rival));
+        scores[EOS] = f32::NAN;
+        scores[11] = 0.;
+        assert!(check(&scores, &mut rival));
     }
 
     #[test]
