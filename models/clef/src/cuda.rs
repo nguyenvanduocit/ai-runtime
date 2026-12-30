@@ -5,7 +5,9 @@ use std::{
     cell::RefCell,
     collections::{HashMap, hash_map::Entry},
     ffi::c_void,
+    ops::Deref,
     ptr,
+    rc::{Rc, Weak},
     sync::Arc,
 };
 
@@ -110,7 +112,36 @@ unsafe extern "C" {
     ) -> i32;
 }
 
-pub(crate) struct Device {
+thread_local! {
+    static OPEN: RefCell<Weak<Engine>> = const { RefCell::new(Weak::new()) };
+}
+
+/// The GPU of this thread. Head and backbone run on one thread and share one [`Engine`], so the
+/// kernels are loaded once and cuBLAS keeps one workspace.
+#[derive(Clone)]
+pub(crate) struct Device(Rc<Engine>);
+
+impl Deref for Device {
+    type Target = Engine;
+    fn deref(&self) -> &Engine {
+        &self.0
+    }
+}
+
+impl Device {
+    pub fn new() -> Result<Self, String> {
+        OPEN.with_borrow_mut(|open| {
+            if let Some(engine) = open.upgrade() {
+                return Ok(Self(engine));
+            }
+            let engine = Rc::new(Engine::new()?);
+            *open = Rc::downgrade(&engine);
+            Ok(Self(engine))
+        })
+    }
+}
+
+pub(crate) struct Engine {
     pub stream: Arc<CudaStream>,
     module: Arc<CudaModule>,
     kernels: RefCell<HashMap<&'static str, CudaFunction>>,
@@ -120,7 +151,7 @@ pub(crate) struct Device {
     pub launches: RefCell<HashMap<&'static str, usize>>,
 }
 
-impl Drop for Device {
+impl Drop for Engine {
     fn drop(&mut self) {
         // SAFETY: each successful create is paired with one destroy.
         unsafe {
@@ -129,8 +160,8 @@ impl Drop for Device {
     }
 }
 
-impl Device {
-    pub fn new() -> Result<Self, String> {
+impl Engine {
+    fn new() -> Result<Self, String> {
         let ctx = CudaContext::new(0).map_err(err)?;
         let stream = ctx.default_stream();
         let module = ctx
@@ -266,3 +297,28 @@ macro_rules! launch {
     };
 }
 pub(crate) use launch;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_thread_has_one_engine() {
+        let (head, backbone) = (Device::new().unwrap(), Device::new().unwrap());
+        assert!(Rc::ptr_eq(&head.0, &backbone.0));
+        // It outlives either user, and the next one after both gets a working engine again.
+        drop(head);
+        assert!(Rc::ptr_eq(&backbone.0, &Device::new().unwrap().0));
+        drop(backbone);
+        assert!(OPEN.with_borrow(|open| open.upgrade().is_none()));
+        let mut value = [0.; 2];
+        let data = [0u8, 0, 128, 63, 0, 0, 0, 64];
+        Device::new()
+            .unwrap()
+            .pack_plain(&data)
+            .unwrap()
+            .read(0, &mut value)
+            .unwrap();
+        assert_eq!(value, [1., 2.]);
+    }
+}
