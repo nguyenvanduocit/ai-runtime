@@ -157,7 +157,7 @@ impl Qwen35 {
                 .filter(|end| cuts.contains(end))
                 .collect();
             let out = &mut rows[(start - start_pos) * hidden..(end - start_pos) * hidden];
-            let copies = self.forward_cuda(c, pass, &places, &x, mrope.as_deref(), out)?;
+            let copies = self.forward_cuda(c, pass, end_pos, &places, &x, mrope.as_deref(), out)?;
             for (pos, states) in places.into_iter().zip(copies) {
                 // A place without memory for its copy is not kept.
                 snapshots.extend(states.map(|states| Qwen35PromptSnap {
@@ -174,11 +174,14 @@ impl Qwen35 {
     }
 
     /// Read the tokens at `pieces`, with embeddings `x`, in one pass through the layers. Returns
-    /// the recurrent states after each of the positions `cuts`, which are ends of pieces.
+    /// the recurrent states after each of the positions `cuts`, which are ends of pieces. The
+    /// attention caches get room for the tokens before `limit`, where the last pass will end.
+    #[allow(clippy::too_many_arguments)]
     fn forward_cuda(
         &mut self,
         c: &Checkpoint,
         pieces: &[Range<usize>],
+        limit: usize,
         cuts: &[usize],
         x: &[f32],
         positions: Option<&[u32]>,
@@ -264,14 +267,19 @@ impl Qwen35 {
             let bytes = if l.is_linear {
                 STATE_BYTES
             } else {
-                (start + count).next_multiple_of(CHUNK) * 2048 * 2
+                limit.next_multiple_of(CHUNK) * 2048 * 2
             };
             if l.state.as_ref().is_none_or(|v| v.bytes() < bytes) {
-                let next = gpu.alloc(bytes)?;
-                if let Some(old) = &l.state {
-                    next.copy(0, old, 0, old.bytes())?;
-                }
-                l.state = Some(next);
+                l.state = Some(if l.is_linear {
+                    gpu.alloc(bytes)?
+                } else {
+                    // SAFETY: attention reads only the rows copied here and those `rope` writes.
+                    let next = unsafe { gpu.scratch(bytes)? };
+                    if let Some(old) = &l.state {
+                        next.copy(0, old, 0, start * 2048 * 2)?;
+                    }
+                    next
+                });
             }
             let memory = l.state.as_ref().unwrap();
             let state = memory.ptr();
@@ -798,6 +806,29 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_attention_cache_grows_once_per_call() {
+        let c = small_model();
+        let mut reading = Reading::new(&c);
+        let room = |reading: &Reading| {
+            let cache = reading.model.layers[1].state.as_ref().unwrap();
+            (cache.bytes() / 4096, cache.ptr())
+        };
+        reading.read(0..600, None, &[]);
+        assert_eq!(room(&reading).0, 1024);
+        let before = contents(reading.model.layers[1].state.as_ref().unwrap(), 600 * 4096);
+        // The first of two passes already makes room for both, and keeps what was there.
+        c.gpu().unwrap().launches.borrow_mut().clear();
+        reading.read(600..1700, None, &[]);
+        assert_eq!(room(&reading).0, 2048);
+        // Eight buffers for each pass and one cache.
+        assert_eq!(c.gpu().unwrap().launches.borrow()["scratch"], 2 * 8 + 1);
+        same(&reading.states(600)[1], &before, "grown cache");
+        let kept = room(&reading);
+        reading.read(1700..1800, None, &[]);
+        assert_eq!(room(&reading), kept);
     }
 
     #[test]

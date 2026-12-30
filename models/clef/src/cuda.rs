@@ -146,7 +146,7 @@ pub(crate) struct Engine {
     module: Arc<CudaModule>,
     kernels: RefCell<HashMap<&'static str, CudaFunction>>,
     blas: *mut c_void,
-    /// How often each kernel ran.
+    /// How often each kernel ran, and "scratch" for the allocations.
     #[cfg(test)]
     pub launches: RefCell<HashMap<&'static str, usize>>,
 }
@@ -185,6 +185,10 @@ impl Engine {
 
     /// The caller must initialize every region on this stream before reading it.
     pub unsafe fn scratch(&self, bytes: usize) -> Result<Packed, String> {
+        #[cfg(test)]
+        {
+            *self.launches.borrow_mut().entry("scratch").or_default() += 1;
+        }
         unsafe { DeviceBuffer::<u8>::uninitialized_async(&self.stream, bytes) }
             .map(Packed)
             .map_err(err)
