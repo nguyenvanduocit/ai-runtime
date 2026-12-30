@@ -1,0 +1,20 @@
+[package]
+name = "vieneu-cuda"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "VieNeu-TTS v3 Turbo on NVIDIA CUDA"
+
+[dependencies]
+cuda-core = { git = "https://github.com/NVIDIA/cuda-rust.git", rev = "bf327fe521ac842f74e8539505a279bd4593f1cb" }
+sea-g2p-rs = { path = "../models/sea-g2p", default-features = false }
+memmap2 = "0.9"
+serde_json = "1"
+tokenizers = { version = "=0.23.2", default-features = false, features = ["fancy-regex"] }
+bytemuck = { version = "1", features = ["extern_crate_alloc"] }
+
+[dev-dependencies]
+vieneu-sampler = { path = ".." }
+
+[profile.release]
+debug = 1

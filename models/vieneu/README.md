@@ -50,6 +50,37 @@ Initial setup requires internet access. `models.json` pins SHA-256 checksums for
 
 After setup, Rust runs offline using `models/native.bin`, `models/sea_g2p.bin`, `models/int8/tokenizer.json` and `models/ane/*.mlmodelc`. Keep the directory structure and the executable path `native/target/release/vieneu-native` intact.
 
+### Windows with an NVIDIA GPU
+
+`cuda/` is a separate engine for Windows x64 and a GPU of the RTX 40 series or later. It runs the FP32 backbone in FP16, the acoustic layer with its published INT8 weights and MOSS in FP32. It needs about 0.5 GB of video memory. Setup needs Visual Studio Build Tools, Rust, uv, and a CUDA 13 toolkit and libclang given by `CUDA_TOOLKIT_PATH` and `LIBCLANG_PATH`. Run these commands in a Developer PowerShell for x64:
+
+```powershell
+./setup-cuda.ps1
+cuda/target/release/vieneu-cuda.exe -v "Hải Đăng" -o chao.wav "Chào bạn, hôm nay bạn muốn nghe gì?"
+```
+
+The GPU produces two frames of 80 ms, then blocks of six, without waiting for the CPU inside a block. Sampling runs on the GPU as well. One recorded CUDA graph per frame replaces about two hundred launches, which keeps a game on the same GPU from interrupting every one of them. The engine speaks one request at a time.
+
+`--serve` loads the model once and reads lines aloud on the default sound device. Lines wait in a queue, and urgent ones go before the others. A line that comes again plays from memory.
+
+```powershell
+cuda/target/release/vieneu-cuda.exe --serve
+cuda/target/release/vieneu-cuda.exe --say "Có đồ quý vừa rơi."
+cuda/target/release/vieneu-cuda.exe --say --urgent "Máu thấp, lùi lại!"
+cuda/target/release/vieneu-cuda.exe --stop
+```
+
+Programs send the same requests as lines of JSON to port 47812, which only accepts connections from this computer. `cuda/src/server.rs` lists them.
+
+To check it, record the reference first. The tests compare all three networks with the published graphs in FP32, and the sampled codes must be equal.
+
+```powershell
+$env:PYTHONUTF8 = 1
+.venv/Scripts/python.exe tools/cuda_reference.py
+cd cuda
+cargo test --release --locked -- --include-ignored --test-threads=1
+```
+
 ## Playback over Cove
 
 With `--air`, a MacBook Air plays the audio that the Mac mini generates.
