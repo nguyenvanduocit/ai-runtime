@@ -54,7 +54,6 @@ impl Decoder<'_> {
         let mm = self.multimodal.clone();
         let mut snapshots = Vec::new();
         self.position = None;
-        #[cfg(not(windows))]
         let hidden = self.model.hidden_states(
             self.checkpoint,
             tokens,
@@ -63,35 +62,6 @@ impl Decoder<'_> {
             cuts,
             &mut snapshots,
         )?;
-        // CUDA stops at every cut instead.
-        #[cfg(windows)]
-        let hidden = {
-            let mut hidden = Vec::new();
-            let mut from = start;
-            for to in cuts
-                .iter()
-                .copied()
-                .chain([end])
-                .filter(|&to| to > start && to <= end)
-            {
-                if to > from {
-                    let part = &tokens[from - start..to - start];
-                    hidden.extend(self.model.hidden_states(
-                        self.checkpoint,
-                        part,
-                        from,
-                        mm.as_deref(),
-                    )?);
-                    from = to;
-                }
-                if cuts.contains(&to)
-                    && snapshots.last().is_none_or(|s: &PromptSnapshot| s.pos < to)
-                {
-                    snapshots.extend(self.model.snapshot_prompt(self.checkpoint, to));
-                }
-            }
-            hidden
-        };
         self.position = Some(end);
         Ok((hidden, snapshots))
     }

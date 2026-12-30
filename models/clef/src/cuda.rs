@@ -115,6 +115,9 @@ pub(crate) struct Device {
     module: Arc<CudaModule>,
     kernels: RefCell<HashMap<&'static str, CudaFunction>>,
     blas: *mut c_void,
+    /// How often each kernel ran.
+    #[cfg(test)]
+    pub launches: RefCell<HashMap<&'static str, usize>>,
 }
 
 impl Drop for Device {
@@ -144,6 +147,8 @@ impl Device {
             module,
             blas,
             kernels: RefCell::default(),
+            #[cfg(test)]
+            launches: RefCell::default(),
         })
     }
 
@@ -188,6 +193,10 @@ impl Device {
         threads: u32,
         args: &mut [*mut c_void],
     ) -> Result<(), String> {
+        #[cfg(test)]
+        {
+            *self.launches.borrow_mut().entry(name).or_default() += 1;
+        }
         let mut cache = self.kernels.borrow_mut();
         let function = match cache.entry(name) {
             Entry::Occupied(entry) => entry.into_mut(),
