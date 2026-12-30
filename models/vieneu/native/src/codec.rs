@@ -1,5 +1,6 @@
 // Streaming MOSS Nano decoder. Resolve all parameter names once at load time.
 use crate::math::{Attention, Cache, Weights, add, mm, norm, rotate};
+use std::time::{Duration, Instant};
 unsafe extern "C" {
     fn vn_ane(compile: i32) -> i32;
     fn vn_ff(layer: i32, x: *const f32, y: *mut f32) -> i32;
@@ -26,6 +27,7 @@ struct Scratch {
     h: Vec<f32>,
     temp: Vec<f32>,
     attn: Attention,
+    coreml: Duration,
     #[cfg(test)]
     accelerated: usize,
 }
@@ -60,9 +62,10 @@ impl Layer<'_> {
         if stage == 3 && h.len() == 192 * 256 {
             temp.resize(h.len(), 0.);
             // SAFETY: the fixed Core ML shape is exactly 192 rows of 256 floats.
-            if unsafe { vn_ff(layer as i32, h.as_ptr(), temp.as_mut_ptr()) } != 0
-                && temp.iter().all(|s| s.is_finite())
-            {
+            let begin = Instant::now();
+            let done = unsafe { vn_ff(layer as i32, h.as_ptr(), temp.as_mut_ptr()) } != 0;
+            s.coreml += begin.elapsed();
+            if done && temp.iter().all(|s| s.is_finite()) {
                 #[cfg(test)]
                 {
                     s.accelerated += 1;
@@ -123,6 +126,7 @@ impl<'a> Codec<'a> {
                 h: Vec::with_capacity(ROWS * 256),
                 temp: Vec::with_capacity(ROWS * 1024),
                 attn,
+                coreml: Duration::ZERO,
                 #[cfg(test)]
                 accelerated: 0,
             },
@@ -134,6 +138,11 @@ impl<'a> Codec<'a> {
         for layer in &mut self.layers {
             layer.cache.truncate(0, 1);
         }
+    }
+    /// Time spent in Core ML since the last call. Four short calls per full
+    /// block, so the clock always runs.
+    pub fn take_coreml(&mut self) -> Duration {
+        std::mem::take(&mut self.work.coreml)
     }
     #[cfg(test)]
     pub fn accelerated(&self) -> usize {

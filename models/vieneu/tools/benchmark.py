@@ -78,18 +78,21 @@ def cpu_time(pid):
     return (info[2] + info[3]) * scale[0] / scale[1] / 1e9
 
 
-def measure(path, key, spec=True):
+def speak(path, text, voice=VOICE, seed=42, spec=True, profile=False):
+    """Return timed PCM16 blocks, the elapsed time and any stage times."""
     b = json.dumps(
         {
             "command": "speak",
-            "voice": VOICE,
-            "seed": 42,
-            "text": TEXT[key],
+            "voice": voice,
+            "seed": seed,
+            "text": text,
             "speculate": spec,
+            "profile": profile,
         },
         ensure_ascii=False,
     ).encode()
     blocks = []
+    stages = None
     t = clock()
     with socket.socket(socket.AF_UNIX) as s:
         s.settimeout(120)
@@ -97,10 +100,21 @@ def measure(path, key, spec=True):
         packet(s, b)
         with s.makefile("rb") as f:
             while data := receive(f):
+                if data[0] == 2:
+                    stages = json.loads(data[1:])
+                    continue
                 if data[0] != 0:
-                    raise RuntimeError(data[1:])
+                    raise RuntimeError(data[1:].decode(errors="replace"))
                 blocks.append((clock() - t, data[1:]))
             elapsed = clock() - t
+    return blocks, elapsed, stages
+
+
+def measure(path, key, spec=True, stages=None):
+    """Time one prompt. Pass a dict as stages to also collect stage times."""
+    blocks, elapsed, spent = speak(path, TEXT[key], spec=spec, profile=stages is not None)
+    if stages is not None and spent:
+        stages.update(spent)
     raw = b"".join(x for _, x in blocks)
     first = blocks[0][0]
     duration = len(raw) / 96000
@@ -179,6 +193,17 @@ def worker(name, info, baseline, directory=None):
                 proc.wait()
 
 
+def print_stages(profiles):
+    """Print median stage times for changed prompts, one column per text."""
+    keys = list(dict.fromkeys(x["text"] for x in profiles))
+    for engine in dict.fromkeys(x["engine"] for x in profiles):
+        rows = [x for x in profiles if x["engine"] == engine and x["mode"] == "fresh"]
+        print(f"{engine:16}" + "".join(f"{key:>10}" for key in keys))
+        for name in list(rows[0])[4:]:
+            values = [st.median(x[name] for x in rows if x["text"] == key) for key in keys]
+            print(f"{name:16}" + "".join(f"{v:10.1f}" for v in values))
+
+
 def run(args):
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -222,6 +247,7 @@ def run(args):
             )
         return
     rows = []
+    profiles = []
     meta["interleaved"] = not args.serial
 
     def save():
@@ -231,6 +257,11 @@ def run(args):
                 w = csv.DictWriter(f, fieldnames=list(rows[0]))
                 w.writeheader()
                 w.writerows(rows)
+        if profiles:
+            with (out / "stages.csv").open("w") as f:
+                w = csv.DictWriter(f, fieldnames=list(profiles[0]))
+                w.writeheader()
+                w.writerows(profiles)
 
     groups = [[name] for name in args.engines] if args.serial else [args.engines]
     keys = ["short", "medium", "long"]
@@ -258,7 +289,8 @@ def run(args):
                             )
                         for mode in modes:
                             cpu = cpu_time(pid)
-                            result = measure(path, key, mode != "repeat_off")
+                            stages = {} if args.profile else None
+                            result = measure(path, key, mode != "repeat_off", stages)
                             dt = cpu_time(pid) - cpu
                             rows.append(
                                 dict(
@@ -269,6 +301,11 @@ def run(args):
                                     **result,
                                 )
                             )
+                            # Older builds and the ONNX worker report no stages.
+                            if stages:
+                                profiles.append(
+                                    dict(engine=name, mode=mode, trial=r + 1, text=key, **stages)
+                                )
                     save()
                     print(
                         name,
@@ -306,6 +343,8 @@ def run(args):
         w = csv.DictWriter(f, fieldnames=list(table[0]))
         w.writeheader()
         w.writerows(table)
+    if profiles:
+        print_stages(profiles)
     for key in keys:
         hashes = {
             x["pcm_hash"]
@@ -335,6 +374,11 @@ if __name__ == "__main__":
             help="Run only the current native engine from a fresh process N times",
         )
         p.add_argument("--rounds", type=int, default=5)
+        p.add_argument(
+            "--profile",
+            action="store_true",
+            help="Also record the time spent in each stage to stages.csv",
+        )
         p.add_argument(
             "--engines",
             nargs="+",

@@ -6,7 +6,7 @@ import shutil
 import subprocess as sp
 import sys
 
-from cli.catalog import APPLE, BINARIES, MODELS, ROOT, installed, select
+from cli.catalog import APPLE, BINARIES, MODELS, ROOT, binary, installed, select
 
 REVISION = "b5adbe2c3a95200d4bf04a0727c8ec457157d5e1"
 
@@ -90,6 +90,17 @@ def command(action, name):
                 *flags,
                 native=native,
             )
+    if action == "verify" and name == "vieneu" and APPLE:
+        listen(root)
+
+
+def listen(root):
+    """Check VieNeu's speech with TinyASR when both engines are installed."""
+    python = root / ".venv/bin/python"
+    if not (python.is_file() and binary("tinyasr").is_file() and installed("tinyasr")):
+        print("Skipping the listening check. It needs the VieNeu .venv and TinyASR")
+        return
+    call(root, str(python), "tools/listen.py")
 
 
 def main():

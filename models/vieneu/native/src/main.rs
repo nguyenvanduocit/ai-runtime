@@ -6,9 +6,11 @@ mod engine;
 mod math;
 mod output;
 mod pipeline;
+mod profile;
 mod transformer;
 use engine::Engine;
 use output::{Air, pcm};
+use profile::Profile;
 use serde_json::{Value, json};
 use std::{
     env, fs,
@@ -32,6 +34,7 @@ const HELP: &str =
   ./speak --air -v 'Hải Đăng'   Read one line at a time until EOF
   ./speak --start | --status | --stop | --voices
   ./speak --no-speculate TEXT   Disable verified draft tokens
+  ./speak --profile TEXT        Print the time spent in each stage to stderr
   ./speak --reference TEXT      Original Python/ONNX path
   ./speak --portable TEXT       Portable Python/Rust path";
 
@@ -62,6 +65,11 @@ fn request(msg: &Value, mut emit: impl FnMut(&[u8]) -> io::Result<()>) -> io::Re
             return Err(io::Error::other(
                 String::from_utf8_lossy(&data[1..]).to_string(),
             ));
+        }
+        // Stage times follow the audio, and only when the request asks for them.
+        if data[0] == 2 {
+            eprintln!("{}", String::from_utf8_lossy(&data[1..]));
+            continue;
         }
         emit(&data[1..])?;
     }
@@ -138,11 +146,13 @@ fn serve() -> io::Result<()> {
                 break;
             }
             Some("speak") => {
+                let profile = Profile::new(msg["profile"].as_bool().unwrap_or(false));
                 let result = engine.speak(
                     msg["text"].as_str().unwrap_or_default(),
                     msg["voice"].as_str().unwrap_or_default(),
                     msg["seed"].as_u64().unwrap_or(42) as u32,
                     msg["speculate"].as_bool().unwrap_or(true),
+                    &profile,
                     |x| {
                         buf.clear();
                         buf.push(0);
@@ -153,6 +163,12 @@ fn serve() -> io::Result<()> {
                 if let Err(e) = result {
                     let _ = packet(&mut s, &[&[1u8][..], e.to_string().as_bytes()].concat());
                 } else {
+                    if let Some(report) = profile.report() {
+                        let _ = packet(
+                            &mut s,
+                            &[&[2u8][..], report.to_string().as_bytes()].concat(),
+                        );
+                    }
                     let _ = packet(&mut s, &[]);
                 }
             }
@@ -210,6 +226,7 @@ fn run() -> io::Result<()> {
     let mut air = false;
     let mut stdout_f32 = false;
     let mut speculate = true;
+    let mut profiled = false;
     let mut path = None;
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -255,6 +272,7 @@ fn run() -> io::Result<()> {
                 break;
             }
             "--no-speculate" => speculate = false,
+            "--profile" => profiled = true,
             "-o" | "--output" => path = Some(PathBuf::from(arg(&mut args)?)),
             "-v" | "--voice" => voice = arg(&mut args)?,
             "--seed" => seed = arg(&mut args)?.parse().map_err(io::Error::other)?,
@@ -280,14 +298,19 @@ fn run() -> io::Result<()> {
                    emit: &mut (dyn FnMut(&[u8]) -> io::Result<()> + Send)|
      -> io::Result<()> {
         if let Some(e) = &engine {
-            e.speak(line, &voice, seed, speculate, |x| {
+            let profile = Profile::new(profiled);
+            e.speak(line, &voice, seed, speculate, &profile, |x| {
                 samples.clear();
                 pcm(x, &mut samples);
                 emit(&samples)
-            })
+            })?;
+            if let Some(report) = profile.report() {
+                eprintln!("{report}");
+            }
+            Ok(())
         } else {
             request(
-                &json!({"command":"speak","voice":voice,"seed":seed,"text":line,"speculate":speculate}),
+                &json!({"command":"speak","voice":voice,"seed":seed,"text":line,"speculate":speculate,"profile":profiled}),
                 emit,
             )
         }

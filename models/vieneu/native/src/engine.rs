@@ -3,6 +3,7 @@ use crate::{
     draft::Draft,
     math::*,
     pipeline::{self, Frame},
+    profile::{Profile, Stage},
     transformer::{H, Transformer, VERIFY},
 };
 use sea_g2p_rs::{g2p::G2PEngine, lang::vi::Normalizer};
@@ -294,6 +295,7 @@ impl<'a> Engine<'a> {
         voice: &str,
         seed: u32,
         speculate: bool,
+        profile: &Profile,
         emit: impl FnMut(&[f32]) -> io::Result<()> + Send,
     ) -> io::Result<()> {
         let v = self
@@ -302,7 +304,7 @@ impl<'a> Engine<'a> {
             .ok_or_else(|| io::Error::other("Unknown voice"))?;
         let mut rng = Rng::new(seed);
         let mut any = false;
-        let normalized = self.norm.normalize(text, false);
+        let normalized = profile.time(Stage::Text, || self.norm.normalize(text, false));
         let lines = if text.contains('[') || text.contains("<|emotion_") {
             text
         } else {
@@ -319,15 +321,15 @@ impl<'a> Engine<'a> {
         } = &mut *work;
         pipeline::stream(
             codec,
+            profile,
             |queue| {
                 for sentence in chunks(lines) {
-                    let ph = self.phones(&sentence);
+                    let ph = profile.time(Stage::Text, || self.phones(&sentence));
                     if ph.is_empty() {
                         continue;
                     }
-                    let ids = self
-                        .tok
-                        .encode(ph.as_str(), false)
+                    let ids = profile
+                        .time(Stage::Text, || self.tok.encode(ph.as_str(), false))
                         .map_err(|e| io::Error::other(e.to_string()))?;
                     let prompt = ids.len() + v.reference.len() + 3;
                     if prompt > 1024 {
@@ -357,7 +359,7 @@ impl<'a> Engine<'a> {
                         }
                         #[cfg(test)]
                         crate::check::begin();
-                        b.run(hidden);
+                        profile.time(Stage::Prompt, || b.run(hidden));
                         #[cfg(test)]
                         crate::check::end();
                         previous.remember(voice, ids.get_ids(), hidden);
@@ -366,13 +368,13 @@ impl<'a> Engine<'a> {
                         #[cfg(test)]
                         crate::check::begin();
                         if step > 0 {
-                            b.run(hidden);
+                            profile.time(Stage::Backbone, || b.run(hidden));
                         }
                         let mut slots = [0.; 2 * H];
                         slots[..H].copy_from_slice(&hidden[hidden.len() - H..]);
                         slots[H..].copy_from_slice(self.word(5));
                         a.rollback(0);
-                        a.run(&mut slots);
+                        profile.time(Stage::Acoustic, || a.run(&mut slots));
                         let eos = self
                             .text
                             .as_chunks::<H>()
@@ -390,7 +392,9 @@ impl<'a> Engine<'a> {
                             .0
                             == 6;
                         let mut codes = [0; 16];
-                        codes[0] = self.choose(0, &slots[H..], &draft.current, &mut rng)?;
+                        codes[0] = profile.time(Stage::Sample, || {
+                            self.choose(0, &slots[H..], &draft.current, &mut rng)
+                        })?;
                         let mut ch = 1;
                         let mut guess = None;
                         let mut rows = [0.; VERIFY * H];
@@ -415,15 +419,17 @@ impl<'a> Engine<'a> {
                                     *x = f32::from_bits((bits as u32) << 16);
                                 }
                             }
-                            a.run(&mut rows[..inputs.len() * H]);
+                            profile.time(Stage::Acoustic, || a.run(&mut rows[..inputs.len() * H]));
                             let taken =
                                 draft.stats.verify(&mut codes, ch, inputs, |row, channel| {
-                                    self.choose(
-                                        channel,
-                                        &rows[row * H..(row + 1) * H],
-                                        &draft.current,
-                                        &mut rng,
-                                    )
+                                    profile.time(Stage::Sample, || {
+                                        self.choose(
+                                            channel,
+                                            &rows[row * H..(row + 1) * H],
+                                            &draft.current,
+                                            &mut rng,
+                                        )
+                                    })
                                 })?;
                             ch += taken;
                             if let Some(g) = guess {
@@ -498,11 +504,14 @@ mod tests {
         let e = Engine::new(&w);
         let render = |draft| {
             let mut out = Vec::new();
+            // Profiled requests must follow the same path as ordinary ones.
+            let profile = Profile::new(draft);
             e.speak(
                 "Xin chào, mình là Hải Đăng.",
                 "Hải Đăng",
                 42,
                 draft,
+                &profile,
                 |block| {
                     out.extend_from_slice(block);
                     Ok(())

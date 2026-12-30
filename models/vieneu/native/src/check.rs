@@ -103,8 +103,10 @@ fn decoder_handles_backpressure_and_disconnect() {
     let (ready, wait) = std::sync::mpsc::sync_channel(0);
     let mut sizes = Vec::new();
     let blocks = &mut sizes;
+    let profile = crate::profile::Profile::new(true);
     pipeline::stream(
         &mut c,
+        &profile,
         |q| {
             for i in 0..10 {
                 q.push([i; 16], i == 9)?;
@@ -126,8 +128,12 @@ fn decoder_handles_backpressure_and_disconnect() {
     )
     .unwrap();
     assert_eq!(sizes, [7680, 23040, 7680, 7200, 3840]);
+    let report = profile.report().unwrap();
+    assert_eq!(report["frames"], 11);
+    assert!(report["emit_ms"].as_f64() <= report["total_ms"].as_f64());
     let err = pipeline::stream(
         &mut c,
+        &profile,
         |q| {
             for i in 0..60 {
                 q.push([i; 16], i == 59)?;
