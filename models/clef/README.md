@@ -55,7 +55,7 @@ Pass base64-encoded images in `images`. In the reply, `usage.latency_ms` is the 
 
 Clef 0.2.0 reuses four things: a byte-identical request with its answer, the system prefix, matching images and up to four intermediate checkpoints for long states. Image content and placement must also match for reuse.
 
-Each additional checkpoint costs about 50 MB of state. On a Mac they are copied inside the pass that reads the prompt, so a checkpoint does not split the prompt into padded pieces.
+Each additional checkpoint costs about 50 MB of state. They are copied inside the pass that reads the prompt, so a checkpoint does not need a pass of its own. On NVIDIA the matrix products still stop at each checkpoint, because a product of another length can round differently.
 
 Call `POST /v1/cache/clear` to reset the cache between measurements.
 
@@ -76,7 +76,7 @@ run.cmd
 Clef uses NVIDIA’s [cuda-core](https://github.com/NVIDIA/cuda-rust/tree/main/cuda-core) to manage memory and launch kernels. `nvcc` compiles CUDA C++ to PTX targeting compute capability 8.9. Backbone weights stay in 4-bit MLX format on the GPU.
 
 - **Short chunks.** For up to 128 tokens and an output width divisible by 64, `u4_gemm` unpacks groups of 64 weights into shared memory and multiplies them on Tensor Cores. Projections with 32 outputs use cuBLAS.
-- **Longer chunks.** Clef unpacks each matrix once per chunk and calls cuBLAS. Both paths use FP16 inputs and FP32 accumulation.
+- **Longer chunks.** Clef unpacks each matrix once per pass, which reads up to two chunks of 512 tokens, and calls cuBLAS for each chunk. Both paths use FP16 inputs and FP32 accumulation.
 - **Vision.** The image encoder uses FP32 cuBLAS and reuses buffers across layers. Windows supports PNG, JPEG and WebP. Larger images and longer contexts require more VRAM.
 - **Decision head.** Clef batches choices across questions. For 64-dimensional attention heads, one CUDA kernel computes scores, softmax and weighted sums for all heads in a single pass. BF16 projections with one to four rows and at least 64 inputs share weights across rows within a warp.
 
@@ -89,7 +89,7 @@ flowchart LR
     A["Input matrix<br/>m rows, k columns"] --> B{"m ≤ 128 and n divisible by 64?"}
     B -->|Yes| C["u4_gemm<br/>Unpack 64 weights at a time"]
     C --> D["Tensor Cores<br/>FP32 accumulation"]
-    B -->|No| E["Unpack the full matrix<br/>once per chunk"]
+    B -->|No| E["Unpack the full matrix<br/>once per pass"]
     E --> F["cuBLAS<br/>FP32 accumulation"]
 ```
 
