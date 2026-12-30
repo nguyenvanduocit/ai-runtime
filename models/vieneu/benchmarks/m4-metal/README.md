@@ -36,11 +36,11 @@ The runner alternates build order and rotates prompt order. The timings include 
 
 ## Reproduce
 
-From `models/vieneu/`, place the baseline executable at `native/target/release/before-stream` and the new build at `native/target/release/vieneu-native`. Keep the weights identical. The runner starts isolated workers and leaves any existing listening socket alone.
+Run from the repository root. Place the earlier executable at `models/vieneu/native/target/release/before-stream` and build the current version with `just build vieneu`. Both workers use the same weights and separate local sockets. Each command takes the shared benchmark lock and writes a new directory under `benchmarks/runs/vieneu/`.
 
 ```sh
-.venv/bin/python tools/benchmark.py --rounds 5 --paired --engines current previous --out benchmarks/recheck
-.venv/bin/python tools/benchmark.py --startups 5 --paired --out benchmarks/recheck
+./air bench vieneu --rounds 5 --paired --engines current previous
+./air bench vieneu --startups 5 --paired
 ```
 
-To isolate the graph on the current build without an older binary, run `.venv/bin/python tools/benchmark.py --paired --engines current legacy --out benchmarks/graph-only`. Both paths still use prompt reuse and the shared RoPE table.
+To isolate the Metal graph with a single build, run `./air bench vieneu --paired --engines current legacy`. Both paths use prompt reuse and the shared RoPE table.

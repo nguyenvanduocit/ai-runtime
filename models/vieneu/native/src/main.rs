@@ -71,17 +71,18 @@ fn resident() -> bool {
 }
 fn load(w: &math::Weights) -> Engine<'_> {
     thread::scope(|scope| {
-        let init = scope.spawn(|| {
+        scope.spawn(|| {
             if !math::metal() {
                 eprintln!("Metal unavailable, using NEON");
             }
+        });
+        scope.spawn(|| {
             if env::var_os("VIENEU_NO_ANE").is_none() && !codec::coreml(false) {
                 eprintln!("Core ML unavailable, using Accelerate for MOSS");
             }
         });
-        let engine = Engine::new(w);
-        init.join().unwrap();
-        engine
+        // Scoped threads join before the engine can submit any inference work.
+        Engine::new(w)
     })
 }
 fn serve() -> io::Result<()> {
@@ -99,8 +100,6 @@ fn serve() -> io::Result<()> {
     }
     let w = math::Weights::open();
     let engine = load(&w);
-    // Initialize lazily compiled normalizer tables before announcing readiness.
-    engine.warm();
     let listener = UnixListener::bind(SOCKET)?;
     let mut buf = Vec::with_capacity(1 + 2 * codec::SAMPLES);
     let mut data = Vec::new();
@@ -185,7 +184,7 @@ fn start() -> io::Result<()> {
                 let _ = p.wait();
                 return Err(io::Error::other("Startup timeout"));
             }
-            thread::sleep(Duration::from_millis(50));
+            thread::sleep(Duration::from_millis(5));
         }
     }
     println!("VieNeu ready");

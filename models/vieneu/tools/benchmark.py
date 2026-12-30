@@ -117,11 +117,18 @@ def measure(path, key, spec=True):
 
 
 @contextlib.contextmanager
-def worker(name, info):
-    with tempfile.TemporaryDirectory(dir="/tmp", prefix="vnb-") as tmp:
+def worker(name, info, baseline, directory=None):
+    isolated = (
+        contextlib.nullcontext(directory)
+        if directory is not None
+        else tempfile.TemporaryDirectory(dir="/tmp", prefix="vnb-")
+    )
+    with isolated as tmp:
         d = Path(tmp)
         path = d / ".runtime/voice.sock"
-        path.parent.mkdir(mode=0o700)
+        path.parent.mkdir(mode=0o700, exist_ok=True)
+        if path.exists():
+            raise RuntimeError("Previous worker left a socket behind")
         env = os.environ.copy()
         env.pop("VIENEU_NO_ANE", None)
         env.pop("VIENEU_LEGACY_PREFILL", None)
@@ -131,15 +138,13 @@ def worker(name, info):
             cmd = [sys.executable, __file__, "--worker", name, str(path)]
             exe = ROOT / "speak.py"
         else:
-            (d / "models").symlink_to(ROOT / "models", target_is_directory=True)
-            src = (
-                ROOT
-                / "native/target/release"
-                / ("before-stream" if name == "previous" else "vieneu-native")
-            )
+            src = baseline if name == "previous" else ROOT / "native/target/release/vieneu-native"
             exe = d / "native/target/release" / src.name
-            exe.parent.mkdir(parents=True)
-            shutil.copy2(src, exe)
+            info["reused_executable"] = exe.exists()
+            if not exe.exists():
+                (d / "models").symlink_to(ROOT / "models", target_is_directory=True)
+                exe.parent.mkdir(parents=True)
+                shutil.copy2(src, exe)
             cmd = [str(exe), "--serve"]
             if name == "no_ane":
                 env["VIENEU_NO_ANE"] = "1"
@@ -188,12 +193,21 @@ def run(args):
     if args.startups:
         names = ["current", "previous"] if args.paired else ["current"]
         runs = {name: [] for name in names}
-        for i in range(args.startups):
-            for name in names if i % 2 == 0 else reversed(names):
-                info = {}
-                with worker(name, info):
-                    pass
-                runs[name].append(info)
+        with contextlib.ExitStack() as stack:
+            # Keep one isolated installation per build. Each launch still creates
+            # a new process and a new socket with an empty prompt cache.
+            dirs = {}
+            if args.reuse_executable:
+                for name in names:
+                    dirs[name] = stack.enter_context(
+                        tempfile.TemporaryDirectory(dir="/tmp", prefix="vnb-")
+                    )
+            for i in range(args.startups):
+                for name in names if i % 2 == 0 else reversed(names):
+                    info = {}
+                    with worker(name, info, args.baseline, dirs.get(name)):
+                        pass
+                    runs[name].append(info)
         for name, trials in runs.items():
             filename = (
                 "startups.json" if name == "current" else "previous-startups.json"
@@ -226,7 +240,7 @@ def run(args):
             for name in names:
                 print("starting", name, flush=True)
                 info = meta["workers"][name] = {}
-                workers[name] = stack.enter_context(worker(name, info))
+                workers[name] = stack.enter_context(worker(name, info, args.baseline))
             for r in range(args.rounds):
                 order = r % len(names)
                 for name in names[order:] + names[:order]:
@@ -327,4 +341,20 @@ if __name__ == "__main__":
             choices=["current", "previous", "legacy", "no_ane", "onnx", "onnx_turbo"],
             default=["current", "no_ane", "onnx", "onnx_turbo"],
         )
-        run(p.parse_args())
+        p.add_argument(
+            "--baseline",
+            type=Path,
+            default=ROOT / "native/target/release/before-stream",
+            help="Previous executable, relative to models/vieneu or absolute",
+        )
+        p.add_argument(
+            "--reuse-executable",
+            action="store_true",
+            help="Keep the same executable on disk across fresh process launches",
+        )
+        args = p.parse_args()
+        if args.reuse_executable and not args.startups:
+            p.error("--reuse-executable requires --startups")
+        if args.startups < 0 or args.rounds < 1:
+            p.error("Expected positive rounds and nonnegative startups")
+        run(args)

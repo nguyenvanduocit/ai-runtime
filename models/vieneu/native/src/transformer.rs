@@ -177,6 +177,15 @@ mod tests {
         assert!(metal());
         let w = Weights::open();
         let mut b = Transformer::new(&w, false);
+        // A failed graph must leave the CPU input and caches intact for retry.
+        let mut invalid = vec![1.0; 16 * H];
+        invalid[16 * H - 1] = f32::INFINITY;
+        let saved = invalid.clone();
+        assert!(!b.graph.as_mut().unwrap().run(&mut invalid, &mut b.blocks));
+        assert_eq!(saved, invalid);
+        assert!(b.blocks.iter().all(|layer| layer.cache.k.is_empty()
+            && layer.cache.v.is_empty()
+            && layer.cache.pos == 0));
         let mut completed = 0;
         for rows in [15, 16, 33, 128, 1024, 17] {
             let input: Vec<_> = (0..rows * H)

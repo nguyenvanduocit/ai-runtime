@@ -185,6 +185,9 @@ impl<'a> Engine<'a> {
             let presets = s.spawn(|| voices(w));
             let g2p = G2PEngine::new(dict).expect("missing G2P dictionary");
             let norm = Normalizer::new("vi", Some(dict));
+            // Compile lazy text rules on the inference thread while the Metal
+            // pipelines and Core ML models load on independent threads.
+            let _ = g2p.phonemize(&norm.normalize("Xin chào.", true));
             (
                 g2p,
                 norm,
@@ -261,9 +264,6 @@ impl<'a> Engine<'a> {
             rest = &rest[split..];
         }
         parts.join(" ")
-    }
-    pub fn warm(&self) {
-        let _ = self.phones("Xin chào.");
     }
     fn choose(
         &self,

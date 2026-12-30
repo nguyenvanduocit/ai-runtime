@@ -58,7 +58,9 @@ void vn_graph_close(void *ptr) { @autoreleasepool { (void)CFBridgingRelease(ptr)
 static BOOL reserveRows(VNGraph *g, size_t rows) {
     if (rows <= g->capacity) return YES;
     const size_t stride[Slots] = {768*4, 3072*4, 8, 8, 3072, 6144*4, 12*2*256*4};
-    size_t cap = (rows+31)&~(size_t)31;
+    // Grow geometrically to avoid replacing every buffer on slightly longer prompts.
+    size_t cap = 128;
+    while (cap < rows) cap *= 2;
     g->capacity = 0;
     for (int i=0; i<Slots; i++) {
         MTLResourceOptions storage = (i==Hidden || i==Cache) ? MTLResourceStorageModeShared
@@ -112,6 +114,17 @@ static void residualRows(Encoder e, VNGraph *g, size_t *w, uint32_t m, BOOL down
     [e setBuffer:g->scratch[Hidden] offset:0 atIndex:4];
     dispatch(e,g,Add,m*6,128);
 }
+// All tensors here have a multiple of 256 values. Test exponent bits in
+// parallel, including both infinities and NaNs, before publishing any result.
+static BOOL finiteRows(const float *data, size_t count) {
+    const uint32x4_t exp = vdupq_n_u32(0x7f800000);
+    uint32x4_t invalid = vdupq_n_u32(0);
+    for (size_t i = 0; i < count; i += 4) {
+        uint32x4_t bits = vreinterpretq_u32_f32(vld1q_f32(data + i));
+        invalid = vorrq_u32(invalid, vceqq_u32(vandq_u32(bits, exp), exp));
+    }
+    return vmaxvq_u32(invalid) == 0;
+}
 const float *vn_graph_run(void *ptr, float *x, size_t rows) {
     @autoreleasepool {
         VNGraph *g = (__bridge VNGraph *)ptr;
@@ -155,8 +168,7 @@ const float *vn_graph_run(void *ptr, float *x, size_t rows) {
             return NULL;
         }
         const float *out=g->scratch[Hidden].contents, *kv=g->scratch[Cache].contents;
-        for (size_t i=0; i<m*768; ++i) if (!isfinite(out[i])) return NULL;
-        for (size_t i=0; i<m*256*24; ++i) if (!isfinite(kv[i])) return NULL;
+        if (!finiteRows(out, m*768) || !finiteRows(kv, m*256*24)) return NULL;
         memcpy(x,out,bytes);
         return kv;
     }

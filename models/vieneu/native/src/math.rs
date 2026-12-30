@@ -171,17 +171,29 @@ mod tests {
     fn metal_matches_neon() {
         let _device = DEVICE_TEST.lock().unwrap();
         assert!(metal());
-        for (m, n, k) in [(33, 128, 768), (16, 32, 3072), (63, 96, 2048)] {
-            let x: Vec<i8> = (0..m * k).map(|i| (i * 19) as i8).collect();
-            let w: Vec<i8> = (0..n * k).map(|i| (i * 77 + 3) as i8).collect();
+        for (m, n, k) in [(33, 128, 768), (16, 32, 3072), (63, 96, 2048), (16, 32, 32)] {
+            let mut x: Vec<i8> = (0..m * k).map(|i| (i * 19) as i8).collect();
+            let mut w: Vec<i8> = (0..n * k).map(|i| (i * 77 + 3) as i8).collect();
+            // The first dot hits 2^24 at 1024 terms. The second exercises
+            // an odd integer above that bound after partial sums are merged.
+            x[..k as usize].fill(-128);
+            w[..2 * k as usize].fill(-128);
+            if k > 1024 {
+                x[k as usize..2 * k as usize].fill(-128);
+                x[k as usize + 1024] = 1;
+                w[k as usize + 1024] = 1;
+            }
             let mut expected = vec![0i32; (m * n) as usize];
             let mut got = expected.clone();
             unsafe {
                 vn_q8(x.as_ptr(), w.as_ptr(), expected.as_mut_ptr(), m, n, k);
-                assert_eq!(
-                    vn_prefill(x.as_ptr(), w.as_ptr(), got.as_mut_ptr(), m, n, k),
-                    1
-                );
+                let ok = vn_prefill(x.as_ptr(), w.as_ptr(), got.as_mut_ptr(), m, n, k);
+                if k % 64 != 0 {
+                    assert_eq!(ok, 0);
+                    assert!(got.iter().all(|&v| v == 0));
+                    continue;
+                }
+                assert_eq!(ok, 1);
             }
             assert!(got == expected);
         }

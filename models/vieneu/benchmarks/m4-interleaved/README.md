@@ -42,11 +42,11 @@ The [initial measurements](../m4/) ran one implementation at a time. Clef ASR be
 
 ## Reproduce the run
 
-Run these commands from `models/vieneu/`. Use a new output directory to preserve the original results.
+Run from the repository root. Each command takes the shared benchmark lock and writes a new directory under `benchmarks/runs/vieneu/`.
 
 ```sh
-.venv/bin/python tools/benchmark.py --out benchmarks/recheck
-.venv/bin/python tools/benchmark.py --startups 5 --out benchmarks/recheck
+./air bench vieneu
+./air bench vieneu --startups 5
 ```
 
-The archived results include the previous Rust build. To include it in a new run, place its binary at `native/target/release/before-stream` and add `--engines current previous no_ane onnx onnx_turbo` to the first command.
+The archived results include the previous Rust build. To include it in a new run, place its binary at `models/vieneu/native/target/release/before-stream` and add `--engines current previous no_ane onnx onnx_turbo` to the first command.

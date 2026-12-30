@@ -90,7 +90,7 @@ int vn_init(const char *src) {
 }
 int vn_prefill(const int8_t *x, const int8_t *w, int32_t *out, int m, int n, int k) {
     @autoreleasepool {
-        if (!pipeline || !queue || pipeline.threadExecutionWidth != 32)
+        if (!pipeline || !queue || pipeline.threadExecutionWidth != 32 || k % 64)
             return 0;
         if (input.length < m * k)
             input = [dev newBufferWithLength:m * k options:MTLResourceStorageModeShared];
