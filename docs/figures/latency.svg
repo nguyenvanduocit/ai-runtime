@@ -2,7 +2,7 @@
 <title>First-block latency across 15 requests</title>
 <rect x="0.0" y="0.0" width="1000.0" height="335.0" rx="16" fill="#f6f9fb"/>
 <text x="36.0" y="39" font-family="Consolas, Menlo, monospace" font-size="17" font-weight="700" text-anchor="start" fill="#007969">VIENEU   /   15 REQUESTS     •     M4</text>
-<text x="36.0" y="81" font-family="Arial, Helvetica, sans-serif" font-size="31" font-weight="700" text-anchor="start" fill="#102336">How often did the first block arrive in under 100 ms?</text>
+<text x="36.0" y="81" font-family="Arial, Helvetica, sans-serif" font-size="31" font-weight="700" text-anchor="start" fill="#102336">How long until the first sound?</text>
 <rect x="202.0" y="117.0" width="1.0" height="167.0" rx="0" fill="#d3dfe6"/>
 <text x="202.0" y="310" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="400" text-anchor="middle" fill="#496076">0 ms</text>
 <rect x="443.7" y="117.0" width="1.0" height="167.0" rx="0" fill="#d3dfe6"/>
@@ -12,21 +12,21 @@
 <rect x="927.0" y="117.0" width="1.0" height="167.0" rx="0" fill="#d3dfe6"/>
 <text x="927.0" y="310" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="400" text-anchor="middle" fill="#496076">150 ms</text>
 <text x="36.0" y="153" font-family="Arial, Helvetica, sans-serif" font-size="19" font-weight="700" text-anchor="start" fill="#102336">1.60 s of audio</text>
-<rect x="551.7" y="127.0" width="8.0" height="8.0" rx="4" fill="#007969"/>
-<rect x="364.5" y="135.0" width="8.0" height="8.0" rx="4" fill="#007969"/>
-<rect x="346.3" y="143.0" width="8.0" height="8.0" rx="4" fill="#007969"/>
-<rect x="363.7" y="151.0" width="8.0" height="8.0" rx="4" fill="#007969"/>
-<rect x="510.4" y="159.0" width="8.0" height="8.0" rx="4" fill="#007969"/>
+<rect x="533.2" y="127.0" width="8.0" height="8.0" rx="4" fill="#007969"/>
+<rect x="335.6" y="135.0" width="8.0" height="8.0" rx="4" fill="#007969"/>
+<rect x="323.6" y="143.0" width="8.0" height="8.0" rx="4" fill="#007969"/>
+<rect x="395.3" y="151.0" width="8.0" height="8.0" rx="4" fill="#007969"/>
+<rect x="338.9" y="159.0" width="8.0" height="8.0" rx="4" fill="#007969"/>
 <text x="36.0" y="207" font-family="Arial, Helvetica, sans-serif" font-size="19" font-weight="700" text-anchor="start" fill="#102336">4.96 s of audio</text>
-<rect x="487.7" y="181.0" width="8.0" height="8.0" rx="4" fill="#007969"/>
-<rect x="390.3" y="189.0" width="8.0" height="8.0" rx="4" fill="#007969"/>
-<rect x="389.2" y="197.0" width="8.0" height="8.0" rx="4" fill="#007969"/>
-<rect x="382.8" y="205.0" width="8.0" height="8.0" rx="4" fill="#007969"/>
-<rect x="679.9" y="213.0" width="8.0" height="8.0" rx="4" fill="#007969"/>
+<rect x="371.1" y="181.0" width="8.0" height="8.0" rx="4" fill="#007969"/>
+<rect x="599.5" y="189.0" width="8.0" height="8.0" rx="4" fill="#007969"/>
+<rect x="365.8" y="197.0" width="8.0" height="8.0" rx="4" fill="#007969"/>
+<rect x="361.5" y="205.0" width="8.0" height="8.0" rx="4" fill="#007969"/>
+<rect x="623.8" y="213.0" width="8.0" height="8.0" rx="4" fill="#007969"/>
 <text x="36.0" y="261" font-family="Arial, Helvetica, sans-serif" font-size="19" font-weight="700" text-anchor="start" fill="#102336">9.12 s of audio</text>
-<rect x="781.8" y="235.0" width="8.0" height="8.0" rx="4" fill="#b64119"/>
-<rect x="446.4" y="243.0" width="8.0" height="8.0" rx="4" fill="#007969"/>
-<rect x="463.5" y="251.0" width="8.0" height="8.0" rx="4" fill="#007969"/>
-<rect x="463.2" y="259.0" width="8.0" height="8.0" rx="4" fill="#007969"/>
-<rect x="647.8" y="267.0" width="8.0" height="8.0" rx="4" fill="#007969"/>
+<rect x="435.8" y="235.0" width="8.0" height="8.0" rx="4" fill="#007969"/>
+<rect x="424.1" y="243.0" width="8.0" height="8.0" rx="4" fill="#007969"/>
+<rect x="480.3" y="251.0" width="8.0" height="8.0" rx="4" fill="#007969"/>
+<rect x="419.4" y="259.0" width="8.0" height="8.0" rx="4" fill="#007969"/>
+<rect x="410.4" y="267.0" width="8.0" height="8.0" rx="4" fill="#007969"/>
 </svg>

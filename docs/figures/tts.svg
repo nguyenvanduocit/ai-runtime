@@ -1,44 +1,49 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="388" viewBox="0 0 1000 388" role="img">
-<title>VieNeu · first PCM block, total time and peak RSS</title>
-<rect x="0.0" y="0.0" width="1000.0" height="388.0" rx="16" fill="#f6f9fb"/>
-<text x="36.0" y="39" font-family="Consolas, Menlo, monospace" font-size="17" font-weight="700" text-anchor="start" fill="#007969">01   /   VIENEU V3 TURBO     •     M4</text>
-<text x="36.0" y="81" font-family="Arial, Helvetica, sans-serif" font-size="31" font-weight="700" text-anchor="start" fill="#102336">Same prompt. When is the audio ready?</text>
-<text x="36.0" y="122" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="400" text-anchor="start" fill="#496076">Hải Đăng  ·  seed 42</text>
-<text x="265.0" y="122" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" text-anchor="start" fill="#b64119">●  First block</text>
-<text x="455.0" y="122" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" text-anchor="start" fill="#007969">▬  Full clip</text>
-<text x="948.0" y="122" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" text-anchor="end" fill="#496076">Peak RSS</text>
-<rect x="265.0" y="141.0" width="1.0" height="189.0" rx="0" fill="#d3dfe6"/>
-<text x="265.0" y="358" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="400" text-anchor="middle" fill="#496076">0 ms</text>
-<rect x="394.0" y="141.0" width="1.0" height="189.0" rx="0" fill="#d3dfe6"/>
-<text x="394.0" y="358" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="400" text-anchor="middle" fill="#496076">150 ms</text>
-<rect x="523.0" y="141.0" width="1.0" height="189.0" rx="0" fill="#d3dfe6"/>
-<text x="523.0" y="358" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="400" text-anchor="middle" fill="#496076">300 ms</text>
-<rect x="652.0" y="141.0" width="1.0" height="189.0" rx="0" fill="#d3dfe6"/>
-<text x="652.0" y="358" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="400" text-anchor="middle" fill="#496076">450 ms</text>
-<rect x="781.0" y="141.0" width="1.0" height="189.0" rx="0" fill="#d3dfe6"/>
-<text x="781.0" y="358" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="400" text-anchor="middle" fill="#496076">600 ms</text>
-<text x="36.0" y="168" font-family="Arial, Helvetica, sans-serif" font-size="21" font-weight="400" text-anchor="start" fill="#102336">Old · fresh</text>
-<rect x="265.0" y="154.0" width="380.7" height="14.0" rx="3" fill="#546e84"/>
-<circle cx="345.2" cy="161" r="8" fill="#ff814a" stroke="white" stroke-width="2"/>
-<text x="253.0" y="167" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="700" text-anchor="end" fill="#b64119">93</text>
-<text x="655.7" y="168" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="700" text-anchor="start" fill="#546e84">443</text>
-<text x="948.0" y="168" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="700" text-anchor="end" fill="#546e84">303 MiB</text>
-<text x="36.0" y="218" font-family="Arial, Helvetica, sans-serif" font-size="21" font-weight="700" text-anchor="start" fill="#102336">Graph · fresh</text>
-<rect x="265.0" y="204.0" width="296.4" height="14.0" rx="3" fill="#007969"/>
-<circle cx="299.2" cy="211" r="8" fill="#ff814a" stroke="white" stroke-width="2"/>
-<text x="253.0" y="217" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="700" text-anchor="end" fill="#b64119">40</text>
-<text x="571.4" y="218" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="700" text-anchor="start" fill="#007969">345</text>
-<text x="948.0" y="218" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="700" text-anchor="end" fill="#007969">291 MiB</text>
-<text x="36.0" y="268" font-family="Arial, Helvetica, sans-serif" font-size="21" font-weight="400" text-anchor="start" fill="#102336">Old · repeat</text>
-<rect x="265.0" y="254.0" width="339.2" height="14.0" rx="3" fill="#546e84"/>
-<circle cx="342.5" cy="261" r="8" fill="#ff814a" stroke="white" stroke-width="2"/>
-<text x="253.0" y="267" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="700" text-anchor="end" fill="#b64119">90</text>
-<text x="614.2" y="268" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="700" text-anchor="start" fill="#546e84">394</text>
-<text x="948.0" y="268" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="700" text-anchor="end" fill="#546e84">303 MiB</text>
-<text x="36.0" y="318" font-family="Arial, Helvetica, sans-serif" font-size="21" font-weight="700" text-anchor="start" fill="#102336">Graph · repeat</text>
-<rect x="265.0" y="304.0" width="248.1" height="14.0" rx="3" fill="#007969"/>
-<circle cx="274.3" cy="311" r="8" fill="#ff814a" stroke="white" stroke-width="2"/>
-<text x="253.0" y="317" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="700" text-anchor="end" fill="#b64119">11</text>
-<text x="523.1" y="318" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="700" text-anchor="start" fill="#007969">288</text>
-<text x="948.0" y="318" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="700" text-anchor="end" fill="#007969">291 MiB</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="462" viewBox="0 0 1000 462" role="img">
+<title>VieNeu · time to generate a whole clip with three builds</title>
+<rect x="0.0" y="0.0" width="1000.0" height="462.0" rx="16" fill="#f6f9fb"/>
+<text x="36.0" y="39" font-family="Consolas, Menlo, monospace" font-size="17" font-weight="700" text-anchor="start" fill="#007969">VIENEU V3 TURBO     •     M4</text>
+<text x="36.0" y="81" font-family="Arial, Helvetica, sans-serif" font-size="31" font-weight="700" text-anchor="start" fill="#102336">How long until the whole clip is ready?</text>
+<rect x="400.0" y="112.0" width="1.0" height="306.0" rx="0" fill="#d3dfe6"/>
+<text x="400.0" y="444" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="400" text-anchor="middle" fill="#496076">0 ms</text>
+<rect x="511.6" y="112.0" width="1.0" height="306.0" rx="0" fill="#d3dfe6"/>
+<text x="511.6" y="444" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="400" text-anchor="middle" fill="#496076">250 ms</text>
+<rect x="623.2" y="112.0" width="1.0" height="306.0" rx="0" fill="#d3dfe6"/>
+<text x="623.2" y="444" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="400" text-anchor="middle" fill="#496076">500 ms</text>
+<rect x="734.7" y="112.0" width="1.0" height="306.0" rx="0" fill="#d3dfe6"/>
+<text x="734.7" y="444" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="400" text-anchor="middle" fill="#496076">750 ms</text>
+<rect x="846.3" y="112.0" width="1.0" height="306.0" rx="0" fill="#d3dfe6"/>
+<text x="846.3" y="444" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="400" text-anchor="middle" fill="#496076">1000 ms</text>
+<text x="36.0" y="137" font-family="Arial, Helvetica, sans-serif" font-size="21" font-weight="700" text-anchor="start" fill="#102336">Short</text>
+<text x="36.0" y="163" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="400" text-anchor="start" fill="#496076">1.6 s of audio</text>
+<text x="388.0" y="137" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="400" text-anchor="end" fill="#102336">Original ONNX</text>
+<rect x="400.0" y="121.0" width="94.9" height="20.0" rx="3" fill="#9db0bf"/>
+<text x="504.9" y="137" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="400" text-anchor="start" fill="#102336">213</text>
+<text x="388.0" y="165" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="400" text-anchor="end" fill="#102336">Rust, NEON</text>
+<rect x="400.0" y="149.0" width="49.2" height="20.0" rx="3" fill="#546e84"/>
+<text x="459.2" y="165" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="400" text-anchor="start" fill="#102336">110</text>
+<text x="388.0" y="193" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" text-anchor="end" fill="#102336">Rust, matrix unit</text>
+<rect x="400.0" y="177.0" width="39.9" height="20.0" rx="3" fill="#007969"/>
+<text x="449.9" y="193" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" text-anchor="start" fill="#102336">89</text>
+<text x="36.0" y="243" font-family="Arial, Helvetica, sans-serif" font-size="21" font-weight="700" text-anchor="start" fill="#102336">Medium</text>
+<text x="36.0" y="269" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="400" text-anchor="start" fill="#496076">5.0 s of audio</text>
+<text x="388.0" y="243" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="400" text-anchor="end" fill="#102336">Original ONNX</text>
+<rect x="400.0" y="227.0" width="272.6" height="20.0" rx="3" fill="#9db0bf"/>
+<text x="682.6" y="243" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="400" text-anchor="start" fill="#102336">611</text>
+<text x="388.0" y="271" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="400" text-anchor="end" fill="#102336">Rust, NEON</text>
+<rect x="400.0" y="255.0" width="136.5" height="20.0" rx="3" fill="#546e84"/>
+<text x="546.5" y="271" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="400" text-anchor="start" fill="#102336">306</text>
+<text x="388.0" y="299" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" text-anchor="end" fill="#102336">Rust, matrix unit</text>
+<rect x="400.0" y="283.0" width="106.4" height="20.0" rx="3" fill="#007969"/>
+<text x="516.4" y="299" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" text-anchor="start" fill="#102336">238</text>
+<text x="36.0" y="349" font-family="Arial, Helvetica, sans-serif" font-size="21" font-weight="700" text-anchor="start" fill="#102336">Long</text>
+<text x="36.0" y="375" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="400" text-anchor="start" fill="#496076">9.1 s of audio</text>
+<text x="388.0" y="349" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="400" text-anchor="end" fill="#102336">Original ONNX</text>
+<rect x="400.0" y="333.0" width="470.0" height="20.0" rx="3" fill="#9db0bf"/>
+<text x="880.0" y="349" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="400" text-anchor="start" fill="#102336">1053</text>
+<text x="388.0" y="377" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="400" text-anchor="end" fill="#102336">Rust, NEON</text>
+<rect x="400.0" y="361.0" width="252.7" height="20.0" rx="3" fill="#546e84"/>
+<text x="662.7" y="377" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="400" text-anchor="start" fill="#102336">566</text>
+<text x="388.0" y="405" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" text-anchor="end" fill="#102336">Rust, matrix unit</text>
+<rect x="400.0" y="389.0" width="193.3" height="20.0" rx="3" fill="#007969"/>
+<text x="603.3" y="405" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" text-anchor="start" fill="#102336">433</text>
 </svg>

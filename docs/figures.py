@@ -11,9 +11,12 @@ from statistics import median
 
 DOC = Path(__file__).resolve().parent
 ROOT = DOC.parent
-TTS = ROOT / "models/vieneu/benchmarks/m4-metal"
+TTS = ROOT / "models/vieneu/benchmarks/m4-sme"
+ASR = ROOT / "models/tinyasr/benchmarks/m4-sme"
+CLEF = ROOT / "models/clef/benchmarks/m4"
 INK, FAINT, GRID = "#102336", "#496076", "#d3dfe6"
 TEAL, RUST = "#007969", "#b64119"
+SLATE, MIST = "#546e84", "#9db0bf"  # an earlier build, the original library
 NIGHT, WHITE, MINT, GOLD = "#0c1b29", "#f6f9fb", "#53efd0", "#ffb478"
 
 
@@ -111,39 +114,102 @@ def thumbnail():
     c.save("thumbnail")
 
 
-def synthesis():
-    rows = list(csv.DictReader((TTS / "medians.csv").open()))
-    c = Chart(388, "VieNeu · first PCM block, total time and peak RSS")
-    c.heading("01   /   VIENEU V3 TURBO     •     M4", "Same prompt. When is the audio ready?")
-    c.text(36, 122, "Hải Đăng  ·  seed 42", 18, FAINT)
-    c.text(265, 122, "●  First block", 18, RUST, 700)
-    c.text(455, 122, "▬  Full clip", 18, TEAL, 700)
-    c.text(948, 122, "Peak RSS", 18, FAINT, 700, "end")
-    variants = [
-        ("previous", "fresh", "Old · fresh"),
-        ("current", "fresh", "Graph · fresh"),
-        ("previous", "repeat", "Old · repeat"),
-        ("current", "repeat", "Graph · repeat"),
+def speech_medians():
+    rows = csv.DictReader((TTS / "medians.csv").open())
+    return {(r["engine"], r["mode"], r["text"]): r for r in rows}
+
+
+def recognition_medians(column):
+    groups = {}
+    for r in csv.DictReader((ASR / "timings.csv").open()):
+        groups.setdefault((r["build"], r["device"], r["run"]), []).append(float(r[column]))
+    return {k: median(v) for k, v in groups.items()}
+
+
+def decision_medians(state):
+    raw = json.loads((CLEF / "benchmark.json").read_text())
+    runs = [r for r in raw["runs"] if r["state"] == state]
+    return runs[0]["reused"], [median(r[k]["latency_ms"] for r in runs) / 1000 for k in ("cleared", "reused")]
+
+
+def overview():
+    """One task per engine, with every bar relative to the slowest one of its task."""
+    speech = speech_medians()
+    total = recognition_medians("batch_wall_ms")
+    _, (cleared, reused) = decision_medians("long")
+    tasks = [
+        (
+            "Speak a 5 s sentence",
+            "VieNeu",
+            [
+                ("Original ONNX engine", float(speech["onnx", "fresh", "medium"]["total_ms"]), MIST),
+                ("AI Runtime", float(speech["current", "fresh", "medium"]["total_ms"]), TEAL),
+            ],
+        ),
+        (
+            "Transcribe 36 recordings",
+            "TinyASR  ·  111 s of audio",
+            [
+                ("Original library, 4 threads", total["upstream", "cpu", "upstream"], MIST),
+                ("AI Runtime, CPU", total["now", "cpu", "devices"], TEAL),
+                ("AI Runtime, Hybrid", total["now", "hybrid", "devices"], TEAL),
+            ],
+        ),
+        (
+            "Ask about the same long text",
+            "Clef  ·  951 tokens",
+            [("First time", cleared * 1000, MIST), ("AI Runtime, text cached", reused * 1000, TEAL)],
+        ),
     ]
-    data = {(r["engine"], r["mode"]): r for r in rows if r["text"] == "medium"}
-    step = max(50, 50 * math.ceil(max(float(r["total_ms"]) for r in data.values()) / 200))
-    scale = 516 / (4 * step)
-    for t in range(0, 4 * step + 1, step):
-        x = 265 + t * scale
-        c.box(x, 141, 1, 189, GRID)
-        c.text(x, 358, f"{t} ms", 16, FAINT, anchor="middle")
-    for i, (engine, mode, label) in enumerate(variants):
-        row = data[engine, mode]
-        y = 161 + i * 50
-        total, first, rss = [float(row[k]) for k in ("total_ms", "first_ms", "peak_rss_mib")]
-        color = TEAL if engine == "current" else "#546e84"
-        c.text(36, y + 7, label, 21, INK, 700 if engine == "current" else 400)
-        c.box(265, y - 7, scale * total, 14, color, 3)
-        x = 265 + scale * first
-        c.svg.append(f'<circle cx="{x:.1f}" cy="{y}" r="8" fill="#ff814a" stroke="white" stroke-width="2"/>')
-        c.text(253, y + 6, fmt(first), 17, RUST, 700, "end")
-        c.text(275 + scale * total, y + 7, fmt(total), 20, color, 700)
-        c.text(948, y + 7, fmt(rss) + " MiB", 20, color, 700, "end")
+    c = Chart(412, "AI Runtime · time per task on a Mac mini M4, shorter is better")
+    c.text(36, 48, "Same task, less waiting", 31, INK, 700)
+    c.text(964, 48, "Mac mini M4  ·  shorter is better", 18, FAINT, anchor="end")
+    y = 98
+    for title, note, bars in tasks:
+        c.text(36, y + 7, title, 21, INK, 700)
+        c.text(36, y + 33, note, 17, FAINT)
+        slowest = max(t for _, t, _ in bars)
+        for label, t, color in bars:
+            c.text(600, y + 7, label, 18, INK, 700 if color == TEAL else 400, "end")
+            c.box(614, y - 9, 236 * t / slowest, 20, color, 3)
+            value = f"{t / 1000:.2f} s"
+            if color == TEAL:
+                value += f"  ·  {slowest / t:.1f}×"
+            c.text(624 + 236 * t / slowest, y + 7, value, 18, INK, 700)
+            y += 32
+        y += 40
+    c.save("overview")
+
+
+def synthesis():
+    data = speech_medians()
+    c = Chart(462, "VieNeu · time to generate a whole clip with three builds")
+    c.heading("VIENEU V3 TURBO     •     M4", "How long until the whole clip is ready?")
+    engines = [
+        ("onnx", "Original ONNX", MIST),
+        ("previous", "Rust, NEON", SLATE),
+        ("current", "Rust, matrix unit", TEAL),
+    ]
+    longest = max(float(data[e, "fresh", "long"]["total_ms"]) for e, _, _ in engines)
+    step = 250
+    scale = 470 / longest
+    for t in range(0, int(longest) + 1, step):
+        c.box(400 + t * scale, 112, 1, 306, GRID)
+        c.text(400 + t * scale, 444, f"{t} ms", 16, FAINT, anchor="middle")
+    y = 130
+    for key, title in [("short", "Short"), ("medium", "Medium"), ("long", "Long")]:
+        seconds = float(data["current", "fresh", key]["audio_s"])
+        c.text(36, y + 7, title, 21, INK, 700)
+        c.text(36, y + 33, f"{seconds:.1f} s of audio", 17, FAINT)
+        for engine, label, color in engines:
+            row = data[engine, "fresh", key]
+            t = float(row["total_ms"])
+            bold = 700 if engine == "current" else 400
+            c.text(388, y + 7, label, 18, INK, bold, "end")
+            c.box(400, y - 9, t * scale, 20, color, 3)
+            c.text(410 + t * scale, y + 7, fmt(t), 18, INK, bold)
+            y += 28
+        y += 22
     c.save("tts")
 
 
@@ -165,79 +231,61 @@ def pipeline():
 
 
 def recognition():
-    raw = json.loads((DOC / "data/tinyasr-hybrid.json").read_text())
-    stats = {}
-    for device, rows in raw["runs"].items():
-        first = median(row["first"] for row in rows) * 1000
-        warm = median(t for row in rows for t in row["warm"]) * 1000
-        stats[device] = first, warm
-    tick_ms = 25 * max(1, math.ceil(max(max(pair) for pair in stats.values()) / 75))
-    px = 100 / tick_ms
-    c = Chart(442, "TinyASR · time to first text and time per WAV pair after loading")
-    c.heading("02   /   TINYASR VI     •     M4", "One file or a batch?")
-    for x, title, sub in [
-        (165, "CLI launch to first line", "Mai Anh  ·  3.28 s  ·  n = 6"),
-        (590, "Two WAVs with model loaded", "Pair  ·  6.16 s  ·  n = 30"),
+    first, total = recognition_medians("first_ms"), recognition_medians("batch_wall_ms")
+    rows = [
+        ("Original, 4 threads", ("upstream", "cpu", "upstream")),
+        ("CPU", ("now", "cpu", "devices")),
+        ("Metal", ("now", "metal", "devices")),
+        ("ANE", ("now", "ane", "devices")),
+        ("GPU", ("now", "gpu", "devices")),
+        ("Hybrid", ("now", "hybrid", "devices")),
+    ]
+    c = Chart(462, "TinyASR · time to the first line and time for 36 recordings")
+    c.heading("TINYASR VI     •     M4", "One file, or many?")
+    for x, title, sub, values, unit, div, ticks in [
+        (240, "One file: launch to first line", "3.28 s of audio  ·  n = 6", first, "ms", 1, (0, 50, 100)),
+        (640, "36 files: launch to last line", "111 s of audio  ·  n = 6", total, "s", 1000, (0, 500, 1000, 1500)),
     ]:
-        c.text(x, 125, title, 22, INK, 700)
-        c.text(x, 153, sub, 18, FAINT)
-        for tick in range(0, 4 * tick_ms, tick_ms):
-            c.box(x + tick * px, 170, 1, 221, GRID)
-            c.text(x + tick * px, 418, f"{tick} ms", 16, FAINT, anchor="middle")
-    best = [min(values) for values in zip(*stats.values())]
-    for i, (device, times) in enumerate(stats.items()):
-        y = 190 + 45 * i
-        c.text(
-            36,
-            y + 7,
-            {"cpu": "CPU", "metal": "Metal", "ane": "ANE", "gpu": "GPU", "hybrid": "Hybrid"}[device],
-            21,
-            INK,
-            700,
-        )
-        for x, t, fastest in zip((165, 590), times, best):
-            color = TEAL if t == fastest else "#546e84"
-            c.box(x, y - 9, t * px, 18, color, 3)
-            c.text(x + t * px + 9, y + 7, fmt(t, 1), 19, color, 700)
+        scale = 250 / max(values[key] for _, key in rows)
+        c.text(x, 122, title, 21, INK, 700)
+        c.text(x, 147, sub, 17, FAINT)
+        for t in ticks:
+            c.box(x + t * scale, 164, 1, 254, GRID)
+            c.text(x + t * scale, 444, f"{t / div:g} {unit}", 16, FAINT, anchor="middle")
+        best = min(values[key] for _, key in rows)
+        for i, (label, key) in enumerate(rows):
+            y = 186 + 42 * i
+            t = values[key]
+            if x == 240:
+                c.text(36, y + 7, label, 19, INK, 400 if i == 0 else 700)
+            c.box(x, y - 10, t * scale, 20, MIST if i == 0 else TEAL, 3)
+            text = fmt(t / div, 0 if unit == "ms" else 2) + (" ms" if unit == "ms" else " s")
+            c.text(x + 9 + t * scale, y + 7, text, 18, INK, 700 if t == best else 400)
     c.save("asr")
 
 
 def decisions():
-    raw = json.loads((DOC / "data/clef.json").read_text())
     c = Chart(372, "Clef · server latency with and without prefix reuse")
-    c.heading(
-        "03   /   CLEF-FLASH     •     METAL",
-        "Same three questions, two context lengths",
-    )
+    c.heading("CLEF-FLASH     •     M4", "Three new questions about the same text")
     c.text(36, 122, "Input length", 18, FAINT)
-    for x, label, col in [(290, "Cache cleared", FAINT), (515, "Prefix reused", TEAL)]:
-        c.box(x, 108, 22, 12, col, 2)
-        c.text(x + 32, 122, label, 18, col, 700)
+    for x, label, col in [(290, "First time", MIST), (450, "Text already cached", TEAL)]:
+        c.box(x, 108, 22, 14, col, 2)
+        c.text(x + 32, 122, label, 18, INK)
     c.text(965, 122, "Time saved", 18, FAINT, 700, "end")
     for tick in range(5):
         x = 290 + 118 * tick
         c.box(x, 140, 1, 184, GRID)
         c.text(x, 352, f"{tick} s", 17, FAINT, anchor="middle")
     for i, key in enumerate(["short", "long"]):
-        runs = [r for r in raw["runs"] if r["state"] == key]
-        tokens = runs[0]["reused"]
+        tokens, times = decision_medians(key)
         y = 170 + i * 99
         c.text(36, y + 6, f"{tokens['input_tokens']} tokens", 23, INK, 700)
         c.text(36, y + 34, f"{tokens['cached_tokens']} reused", 18, FAINT)
-        times = [median(r[k]["latency_ms"] for r in runs) / 1000 for k in ("cleared", "reused")]
-        for j, (value, col) in enumerate(zip(times, [FAINT, TEAL])):
+        for j, (value, col) in enumerate(zip(times, [MIST, TEAL])):
             width = value * 118
-            c.box(290, y - 9 + 29 * j, width, 17, col, 3)
-            c.text(300 + width, y + 6 + 29 * j, fmt(value, 3) + " s", 18, col, 700)
-        c.text(
-            965,
-            y + 22,
-            fmt(100 * (1 - times[1] / times[0]), 1) + "%",
-            22,
-            TEAL,
-            700,
-            "end",
-        )
+            c.box(290, y - 9 + 29 * j, width, 20, col, 3)
+            c.text(300 + width, y + 7 + 29 * j, fmt(value, 2) + " s", 18, INK, 700)
+        c.text(965, y + 22, fmt(100 * (1 - times[1] / times[0])) + "%", 22, INK, 700, "end")
     c.save("clef")
 
 
@@ -250,7 +298,7 @@ def latency():
     c = Chart(335, "First-block latency across 15 requests")
     c.heading(
         "VIENEU   /   15 REQUESTS     •     M4",
-        "How often did the first block arrive in under 100 ms?",
+        "How long until the first sound?",
     )
     maximum = 50 * max(3, math.ceil(max(float(r["first_ms"]) for r in rows) / 50))
     scale = 725 / maximum
@@ -272,6 +320,7 @@ if __name__ == "__main__":
     header()
     social()
     thumbnail()
+    overview()
     synthesis()
     pipeline()
     recognition()

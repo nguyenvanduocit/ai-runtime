@@ -4,7 +4,11 @@ The root command requires Python 3.10+ and uses the standard library. Inference 
 
 ## One request
 
-Run from the repository root. TinyASR accepts its native flags before the filename. VieNeu on Apple Silicon uses Metal for supported prompt shapes, NEON and optional Core ML. Its standalone wrapper can fall back to ONNX. The gateway requires the native build. Clef selects Metal on macOS or CUDA on Windows at compile time.
+Run from the repository root. On a Mac, every engine needs an M4 chip or later.
+
+- **VieNeu** uses Metal for supported prompt shapes, the CPU matrix unit for everything else and optional Core ML. Its own `./speak` wrapper can fall back to ONNX. The gateway requires the native build.
+- **TinyASR** accepts its native flags before the filename.
+- **Clef** selects Metal on macOS or CUDA on Windows at compile time.
 
 ```sh
 ./air run vieneu --device metal -v "Mai Anh" "Xin chào các bạn." -o hello.wav

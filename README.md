@@ -2,136 +2,110 @@
 
 # AI Runtime
 
-[Quick start](#run-on-apple-silicon) · [CLI and local API](docs/runtime.md) · [Benchmarks](benchmarks/)
+Three AI models that run entirely on your own Mac: one speaks Vietnamese, one transcribes it and one answers questions about a text or an image. After setup, no text or audio leaves the machine.
 
-The figures below describe the recorded M4 builds. Clef 0.2.0 adds intermediate cache checkpoints and exact request reuse after those measurements.
+![On a Mac mini M4, a 5 s sentence takes 0.24 s instead of 0.61 s with the original ONNX engine. 36 recordings take 1.05 s on the CPU or 0.52 s in hybrid mode instead of 1.54 s with the original library. A question about a cached long text takes 1.22 s instead of 4.00 s.](docs/figures/overview.svg)
 
-**Reusing 674 tokens cut 2.90 seconds off a Clef request.** On a Mac mini M4, the same three questions took **4.238 s** with an empty cache and **1.340 s** with a cached prefix. On a shorter prompt, the same optimization saved just 0.28 s.
-
-AI Runtime brings together three local Rust applications for Vietnamese speech synthesis, transcription and structured question answering. Which optimization pays off depends on what you run and how often you run it.
-
-| Workload | What to optimize | Measured result |
+| Engine | What it does | Measured on a Mac mini M4 |
 |---|---|---|
-| [Generate Vietnamese speech](models/vieneu/) | Run all 12 prompt layers in one Metal command buffer | [39.8 ms to first audio](#vieneu) |
-| [Transcribe one short file](models/tinyasr/) | Run on CPU when launching a fresh process | [72 ms to the first line](#tinyasr) |
-| [Transcribe a batch](models/tinyasr/) | Use the Neural Engine front end and Metal encoder | [6.16 s of speech in 49.4 ms](#tinyasr) |
-| [Ask follow-up questions](models/clef/) | Keep the shared prefix on the GPU and rescore the choices | [68.4% less time on a 951-token prompt](#clef) |
+| [**VieNeu**](models/vieneu/) | Vietnamese text to speech, 25 voices | First sound after 36 ms. Speaks about 20× faster than real time |
+| [**TinyASR**](models/tinyasr/) | Vietnamese speech to text with word times | First line 58 ms after launch. Over 200× faster than real time on a batch |
+| [**Clef**](models/clef/) | Yes/no, choice and score answers about text and images | 1.2 s for three new questions about a text it has already read |
 
-**Test system** · Mac mini M4 · 16 GiB · macOS 26.5.2 · Release builds · Median times
+**Requirements:** a Mac with an **M4 chip or later** and macOS 26 or later. M1, M2 and M3 are not supported. Clef also runs on [Windows with an NVIDIA GPU](models/clef/README.md#windows-with-nvidia).
 
-[Run on Apple Silicon](#run-on-apple-silicon) · [Data and methodology](docs/) · [Windows CUDA dispatch](#cuda)
+[Quick start](#quick-start) · [Why it is fast](#why-it-is-fast) · [Command line and local API](docs/runtime.md) · [How it was measured](docs/README.md)
 
-<a id="vieneu"></a>
+## Quick start
 
-## 01 · VieNeu TTS — 48 GPU waits down to one
-
-> Xin chào, mình là Hải Đăng. Bạn đang nghe bản thử nghiệm mới, được tạo trực tiếp trên máy Mac mini.
-
-![The first block of a new medium prompt arrived in 39.8 ms, down from 93.3 ms. Immediate repeats went from 90.1 to 10.8 ms.](docs/figures/tts.svg)
-
-**A new sentence.** The old path waited for each of four projections in every layer. The [Metal graph](models/vieneu/native/metal/prefill.m) submits all 12 layers together, keeping activations on the GPU through attention and SwiGLU. For the sentence above, the first 160 ms of PCM arrived **57% sooner**. The new build generated 4.96 s of speech in 345 ms, or **14.39× real time**.
-
-**The same sentence again.** When every token and the voice match, VieNeu restores the last prompt’s KV state and skips those 12 layers entirely. First audio took **10.8 ms**. The runtime still samples new codes, so changing the seed works.
-
-![One thread generates audio codes while a second decodes them to 48 kHz PCM with MOSS. The queue holds up to two blocks.](docs/figures/pipeline.svg)
-
-- **Deliver the first block early.** The [pipeline](models/vieneu/native/src/pipeline.rs) sends the first block as soon as two frames are ready. MOSS then takes up to six frames per block while the other thread generates the next set of codes.
-- **Exploit repetition.** Once the first two codes match an earlier frame or a voice reference, the [draft generator](models/vieneu/native/src/draft.rs) proposes the next codes. The main model checks up to four rows at once. On a mismatch, it keeps the corrected code and discards the remaining guesses. Repeating the sentence above with the same seed took **288 ms** with speculation enabled and **311 ms** with it disabled.
-- **Check the latency budget.** When the prompt changed between requests, **14 of 15** runs delivered the first block in under 100 ms. The slowest took 121 ms. Timing ended at the local socket, before network transfer or playback.
-
-Floating-point rounding changed the sampled audio. The same text produced 5.12 s in the earlier build and 4.96 s in the new one. PCM hashes were stable within each build for the tested prompts.
-
-[All 15 first-block times](models/vieneu/README.md#first-block-latency) · [90 runs and 10 startups](models/vieneu/benchmarks/m4-metal/) · [Earlier ONNX comparison](models/vieneu/benchmarks/m4-interleaved/) · [INT8 kernel](models/vieneu/native/src/quantization.rs)
-
-<a id="tinyasr"></a>
-
-## 02 · TinyASR — CPU for a short file, Hybrid for a batch
-
-![CPU took 71.9 ms from launch to first text. Hybrid took 49.4 ms per pair of WAVs after loading.](docs/figures/asr.svg)
-
-**One file, fresh process.** For the 3.28 s Mai Anh clip, CPU returned the first line in **71.9 ms**. Hybrid needed **119.2 ms** including initialization.
-
-**Two files, model loaded.** Hybrid transcribed the 6.16 s Mai Anh and Hải Đăng pair in **49.4 ms**, down from **69.4 ms** with the ANE front end alone. Core ML runs the [front end](models/tinyasr/native/ane/export.py) with ANE enabled. One [Metal command buffer](models/tinyasr/native/metal/encoder.m) runs all 23 Zapformer layers. The GPU unpacks INT4 tiles as it needs them.
-
-**When the GPU is busy.** Another local inference job overlapped part of the benchmark. One Hybrid round took 453 ms per pair at the median. A [second run with overlapping GPU work](docs/data/tinyasr-contention.json) favored `--device ane` at **67.2 ms** over Hybrid at **222.2 ms**. Use ANE or CPU if another workload needs the GPU.
-
-**Short sentences that came back empty.** The model sometimes writes nothing for a short sentence the voice detector hears. TinyASR now tries again and marks the result `"uncertain": true`. The unpatched upstream library returned nothing for all of 21 such test clips from real speakers (Common Voice 17 and LSVSC). With retries, 16 gain text and 8 of those are within 30% word error. Of 1,213 clips without speech, 3 gain a word. Retries run only when the first pass is empty. [How the retries work](models/tinyasr/README.md#transcribe-wav-files)
-
-Compare devices within each column. The benchmark uses two synthetic voices and beam width four. CPU, Metal and ANE use four worker threads. GPU and Hybrid use two. Each transcript is checked against the original text, ignoring punctuation and case.
-
-[Input WAVs](models/tinyasr/examples/) · [INT4 packing](models/tinyasr/native/cpu/pack.rs) · [All five configurations](docs/data/tinyasr-hybrid.json) · [Decoder and VAD options](models/tinyasr/README.md#optional-metal-decoder-and-vad)
-
-<a id="clef"></a>
-
-## 03 · Clef — same room, new questions
-
-The first request asks whether the light is on. The timed follow-up asks three questions at once about the room’s state, brightness and occupancy. Clef scores the choices directly and generates **zero output tokens**.
-
-![Reusing the prefix cut server latency by 17.5% on the 327-token prompt and 68.4% on the 951-token prompt.](docs/figures/clef.svg)
-
-Why are the teal bars almost identical? Restoring the [cached state](models/clef/src/clef.rs) leaves exactly **277 tokens** to process in both cases. Clef recomputes the last four tokens of the description because appending text can change tokenization at the boundary.
-
-The long prompt repeats a sentence about furniture 78 times to isolate the effect of context length. Each case includes six paired runs on Metal. The answers matched across both cache conditions. The timings cover only the follow-up request and exclude the request that primed the cache.
-
-[Inputs and timings](docs/data/clef.json) · [Benchmark script](models/clef/tools/benchmark.py) · [HTTP API](models/clef/src/server.rs)
-
-<a id="cuda"></a>
-
-### Where Clef switches kernels on NVIDIA GPUs
-
-For a valid 4-bit projection, increasing the input from **128 to 129 rows** can change which kernel runs. The diagram follows the [CUDA dispatch code](models/clef/src/qwen35/cuda.rs). The M4 benchmarks contain no NVIDIA timings.
-
-```mermaid
-flowchart LR
-    A["Input matrix<br/>m rows, k columns"] --> B{"m ≤ 128 and n divisible by 64?"}
-    B -->|Yes| C["u4_gemm<br/>Unpack 64 weights at a time"]
-    C --> D["Tensor Cores<br/>FP32 accumulation"]
-    B -->|No| E["Unpack the full matrix<br/>once per chunk"]
-    E --> F["cuBLAS<br/>FP32 accumulation"]
-```
-
-Here `k` must be divisible by 64 and `n` is the output width. A projection with 32 outputs always uses cuBLAS, even for a single row.
-
-[CUDA kernel](models/clef/native/cuda/quantized.cuh) · [Windows build instructions](models/clef/README.md#windows-with-nvidia)
-
-## Run on Apple Silicon
-
-Use an Apple Silicon Mac with macOS 26 or later for all three engines. Install Rust via rustup, Xcode Command Line Tools, Python 3.10+, uv, curl and just. Individual engines have their own platform requirements. Setup downloads pinned model assets. The other everyday commands use local files.
+Install Rust with rustup, Xcode Command Line Tools, Python 3.10 or later, uv, curl and just. Then run from the repository root:
 
 ```sh
-./air doctor
-just setup all
-./air list
+./air doctor        # Check the Mac and the tools
+just setup all      # Download the models and build the engines
+
 ./air run vieneu -v "Hải Đăng" "Chào bạn, hôm nay bạn thế nào?" -o chao.wav
-./air run tinyasr --device hybrid --text chao.wav
+./air run tinyasr --text chao.wav
 ```
 
-Use a single name with `just setup` for a smaller installation. `./air pull MODEL` prepares assets with the engine's own installer. VieNeu also builds its native assets during installation. For a direct audio pipe, use `./models/tinyasr/vieneu "Hôm nay trời rất đẹp." --device hybrid --final-only`.
+Setup is the only step that needs the internet. For a smaller installation, name one engine, as in `just setup tinyasr`.
 
 ### Start the Clef server
 
 ```sh
-just setup clef
+just setup clef     # Downloads a 6.2 GB model
 ./air serve clef
 ```
 
-The gateway loads Clef on the first request. To enable the two audio routes as well, use `./air serve all`. The [runtime guide](docs/runtime.md) covers local HTTP requests, idle unloading, device selection and shutdown. See [Clef](models/clef/README.md) for the standalone binary, native HTTP endpoint and Windows CUDA build.
+The server listens on this Mac only and loads the model on the first request. `./air serve all` adds speech and transcription to the same address. The [runtime guide](docs/runtime.md) lists the HTTP routes and shows example requests.
 
-### Development
+## Why it is fast
 
-| Command | Scope |
+**1. The CPU work runs on the M4's matrix unit.** The M4 has a part built for multiplying matrices, called SME2, and neural networks do little else. One thread using it does the integer work of about four ordinary CPU threads. VieNeu now generates a clip in 19 to 24% less time and TinyASR finishes a batch on the CPU in 23% less, while both keep fewer cores busy. This is why the M4 is the minimum.
+
+**2. The GPU gets one large job instead of many small ones.** VieNeu reads a new sentence through 12 layers in a single Metal command buffer instead of waiting 48 times. TinyASR does the same for its 23 encoder layers.
+
+**3. Stages overlap.** VieNeu generates the voice on one thread while another turns it into sound, so playback starts before the sentence is finished. In hybrid mode TinyASR prepares one recording while the GPU works on another.
+
+**4. Nothing is read twice.** Clef keeps the text it has read, so a new question only costs the new part. VieNeu starts a repeated sentence in under 10 ms.
+
+**Speed did not cost quality.** Moving to the matrix unit did not change the output: 400 VieNeu clips across all 25 voices match the earlier build byte for byte, and TinyASR returned identical words and times for 112 clips in every device mode.
+
+## The three engines
+
+### VieNeu: text to speech
+
+![Time to generate a whole clip. Short: 213 ms with the original ONNX engine, 110 ms with the earlier Rust build, 89 ms now. Medium: 611, 306 and 238 ms. Long: 1053, 566 and 433 ms.](docs/figures/tts.svg)
+
+- **It starts talking right away.** All 15 test requests returned the first 160 ms of audio in under 90 ms, with the model loaded.
+- **It uses a third of the memory.** 299 MiB at peak against 897 MiB for the original engine.
+- **It launches quickly.** A new process returns its first sound after about 93 ms when macOS has already checked the program and cached the model file. The first launch after a build takes about 0.4 s.
+
+[Use VieNeu, voices and options](models/vieneu/README.md) · [Measurements](models/vieneu/benchmarks/m4-sme/)
+
+### TinyASR: speech to text
+
+![Launch to the first line for one file: 58 ms on the CPU, 108 to 122 ms in the other modes, 130 ms with the original library. Launch to the last line for 36 files: 0.52 s in hybrid mode, 1.05 s on the CPU, 1.54 s with the original library.](docs/figures/asr.svg)
+
+- **One file: use the default, CPU.** The other modes spend longer loading than they save.
+- **Many files: use `--device hybrid`.** It combines the Neural Engine, the GPU and the CPU.
+- **GPU already busy: stay on the CPU.** In a [run with competing GPU work](docs/data/tinyasr-contention.json), hybrid mode became the slowest choice.
+- **Short sentences get a second try.** When the model hears speech but writes nothing, TinyASR tries again and marks the result as uncertain. [How the retries work](models/tinyasr/README.md#when-the-first-try-is-empty)
+
+[Use TinyASR, live audio and options](models/tinyasr/README.md) · [Measurements](models/tinyasr/benchmarks/m4-sme/)
+
+### Clef: questions about a text or an image
+
+![With the text cached, three questions take 1.19 s instead of 1.37 s on a 327-token input and 1.22 s instead of 4.00 s on a 951-token input.](docs/figures/clef.svg)
+
+- **It scores answers instead of writing them.** You define the questions and the allowed answers, and get probabilities back as JSON.
+- **The longer the shared text, the more you save.** Keep the text in `state` the same and change only the questions.
+
+[Use Clef and its API](models/clef/README.md) · [Measurements](models/clef/benchmarks/m4/)
+
+## What the numbers do not show
+
+- They come from one Mac mini M4 with 16 GiB of memory. Other M4 Macs will differ.
+- The transcription tests use two recordings made with VieNeu. They measure speed, not accuracy on real voices or in noise.
+- The Clef figures compare a new text with a cached one on the same engine, not with another engine.
+- "Original" means VieNeu's own Python and ONNX engine, and the unmodified TinyASR library with four threads.
+
+[How each number was measured and how to repeat it](docs/README.md)
+
+## Work on the code
+
+| Command | What it does |
 |---|---|
-| `just build all` | Release binaries using the individual lockfiles after setup |
-| `just test all` | Portable gateway tests and default engine tests |
-| `just verify all` | Include hardware and model tests plus a live gateway round trip |
-| `just lint` | Python checks, rustfmt and Clippy |
-| `just bench tinyasr` | [Isolated reports and benchmark comparison](benchmarks/) |
-| `just clean clef` | Clear that engine's Cargo target directory |
+| `just build all` | Build the three engines after setup |
+| `just test all` | Run the tests that need no model files |
+| `just verify all` | Add the hardware and model tests and a full request through the gateway |
+| `just lint` | Check Python and Rust style |
+| `./air bench tinyasr` | Measure one engine. See [Running benchmarks](benchmarks/) |
 
-Each engine in `models/` owns its kernels, state, packaging and standalone entry points. `cli/` and `gateway/` call those programs. `tools/` manages builds, tests and performance reports. Separate manifests allow one engine to build without fetching another engine's path dependencies. See [AGENTS.md](AGENTS.md) for collaboration conventions.
+Each folder in `models/` is a complete engine with its own kernels, setup and tests, and builds without the others. `cli/` and `gateway/` start those programs. `tools/` builds, tests and measures them. [AGENTS.md](AGENTS.md) has the rules for contributors.
 
-## Sources and licenses
+## Credits and licenses
 
-- Clef derives from [inferrax](https://github.com/erfanzar/inferrax). Its [MIT license](models/clef/LICENSE) covers its native kernels.
-- TinyASR downloads a pinned upstream commit and verifies SHA-256 checksums before applying the [patch](models/tinyasr/accelerate.patch). See the [upstream license](models/tinyasr/LICENSE.upstream).
-- [VieNeu and its dependencies](models/vieneu/models.json) use separately versioned weights. Check each project’s terms before redistributing models.
+- **VieNeu-TTS** by Phạm Nguyễn Ngọc Bảo. [Sources and versions of the weights](models/vieneu/models.json). Check each project's terms before you redistribute a model.
+- **TinyASR** by Dmytro Karaush. Setup downloads a [pinned version](https://github.com/dkaraush/tinyasr/tree/c2e03f26442ab2e4b9e14c3919a85eede2f86d84), verifies its checksums and applies [our patch](models/tinyasr/accelerate.patch). [License](models/tinyasr/LICENSE.upstream)
+- **Clef Flash** by Cloudflare. The engine is adapted from [inferrax](https://github.com/erfanzar/inferrax) by Erfan Zare Chavoshi. [License](models/clef/LICENSE)

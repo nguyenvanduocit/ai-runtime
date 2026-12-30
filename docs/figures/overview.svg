@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="412" viewBox="0 0 1000 412" role="img">
+<title>AI Runtime · time per task on a Mac mini M4, shorter is better</title>
+<rect x="0.0" y="0.0" width="1000.0" height="412.0" rx="16" fill="#f6f9fb"/>
+<text x="36.0" y="48" font-family="Arial, Helvetica, sans-serif" font-size="31" font-weight="700" text-anchor="start" fill="#102336">Same task, less waiting</text>
+<text x="964.0" y="48" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="400" text-anchor="end" fill="#496076">Mac mini M4  ·  shorter is better</text>
+<text x="36.0" y="105" font-family="Arial, Helvetica, sans-serif" font-size="21" font-weight="700" text-anchor="start" fill="#102336">Speak a 5 s sentence</text>
+<text x="36.0" y="131" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="400" text-anchor="start" fill="#496076">VieNeu</text>
+<text x="600.0" y="105" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="400" text-anchor="end" fill="#102336">Original ONNX engine</text>
+<rect x="614.0" y="89.0" width="236.0" height="20.0" rx="3" fill="#9db0bf"/>
+<text x="860.0" y="105" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" text-anchor="start" fill="#102336">0.61 s</text>
+<text x="600.0" y="137" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" text-anchor="end" fill="#102336">AI Runtime</text>
+<rect x="614.0" y="121.0" width="92.2" height="20.0" rx="3" fill="#007969"/>
+<text x="716.2" y="137" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" text-anchor="start" fill="#102336">0.24 s  ·  2.6×</text>
+<text x="36.0" y="209" font-family="Arial, Helvetica, sans-serif" font-size="21" font-weight="700" text-anchor="start" fill="#102336">Transcribe 36 recordings</text>
+<text x="36.0" y="235" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="400" text-anchor="start" fill="#496076">TinyASR  ·  111 s of audio</text>
+<text x="600.0" y="209" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="400" text-anchor="end" fill="#102336">Original library, 4 threads</text>
+<rect x="614.0" y="193.0" width="236.0" height="20.0" rx="3" fill="#9db0bf"/>
+<text x="860.0" y="209" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" text-anchor="start" fill="#102336">1.54 s</text>
+<text x="600.0" y="241" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" text-anchor="end" fill="#102336">AI Runtime, CPU</text>
+<rect x="614.0" y="225.0" width="162.1" height="20.0" rx="3" fill="#007969"/>
+<text x="786.1" y="241" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" text-anchor="start" fill="#102336">1.05 s  ·  1.5×</text>
+<text x="600.0" y="273" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" text-anchor="end" fill="#102336">AI Runtime, Hybrid</text>
+<rect x="614.0" y="257.0" width="79.7" height="20.0" rx="3" fill="#007969"/>
+<text x="703.7" y="273" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" text-anchor="start" fill="#102336">0.52 s  ·  3.0×</text>
+<text x="36.0" y="345" font-family="Arial, Helvetica, sans-serif" font-size="21" font-weight="700" text-anchor="start" fill="#102336">Ask about the same long text</text>
+<text x="36.0" y="371" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="400" text-anchor="start" fill="#496076">Clef  ·  951 tokens</text>
+<text x="600.0" y="345" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="400" text-anchor="end" fill="#102336">First time</text>
+<rect x="614.0" y="329.0" width="236.0" height="20.0" rx="3" fill="#9db0bf"/>
+<text x="860.0" y="345" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" text-anchor="start" fill="#102336">4.00 s</text>
+<text x="600.0" y="377" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" text-anchor="end" fill="#102336">AI Runtime, text cached</text>
+<rect x="614.0" y="361.0" width="71.8" height="20.0" rx="3" fill="#007969"/>
+<text x="695.8" y="377" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" text-anchor="start" fill="#102336">1.22 s  ·  3.3×</text>
+</svg>

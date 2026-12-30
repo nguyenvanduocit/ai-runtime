@@ -1,13 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="372" viewBox="0 0 1000 372" role="img">
 <title>Clef · server latency with and without prefix reuse</title>
 <rect x="0.0" y="0.0" width="1000.0" height="372.0" rx="16" fill="#f6f9fb"/>
-<text x="36.0" y="39" font-family="Consolas, Menlo, monospace" font-size="17" font-weight="700" text-anchor="start" fill="#007969">03   /   CLEF-FLASH     •     METAL</text>
-<text x="36.0" y="81" font-family="Arial, Helvetica, sans-serif" font-size="31" font-weight="700" text-anchor="start" fill="#102336">Same three questions, two context lengths</text>
+<text x="36.0" y="39" font-family="Consolas, Menlo, monospace" font-size="17" font-weight="700" text-anchor="start" fill="#007969">CLEF-FLASH     •     M4</text>
+<text x="36.0" y="81" font-family="Arial, Helvetica, sans-serif" font-size="31" font-weight="700" text-anchor="start" fill="#102336">Three new questions about the same text</text>
 <text x="36.0" y="122" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="400" text-anchor="start" fill="#496076">Input length</text>
-<rect x="290.0" y="108.0" width="22.0" height="12.0" rx="2" fill="#496076"/>
-<text x="322.0" y="122" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" text-anchor="start" fill="#496076">Cache cleared</text>
-<rect x="515.0" y="108.0" width="22.0" height="12.0" rx="2" fill="#007969"/>
-<text x="547.0" y="122" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" text-anchor="start" fill="#007969">Prefix reused</text>
+<rect x="290.0" y="108.0" width="22.0" height="14.0" rx="2" fill="#9db0bf"/>
+<text x="322.0" y="122" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="400" text-anchor="start" fill="#102336">First time</text>
+<rect x="450.0" y="108.0" width="22.0" height="14.0" rx="2" fill="#007969"/>
+<text x="482.0" y="122" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="400" text-anchor="start" fill="#102336">Text already cached</text>
 <text x="965.0" y="122" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" text-anchor="end" fill="#496076">Time saved</text>
 <rect x="290.0" y="140.0" width="1.0" height="184.0" rx="0" fill="#d3dfe6"/>
 <text x="290.0" y="352" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="400" text-anchor="middle" fill="#496076">0 s</text>
@@ -21,16 +21,16 @@
 <text x="762.0" y="352" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="400" text-anchor="middle" fill="#496076">4 s</text>
 <text x="36.0" y="176" font-family="Arial, Helvetica, sans-serif" font-size="23" font-weight="700" text-anchor="start" fill="#102336">327 tokens</text>
 <text x="36.0" y="204" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="400" text-anchor="start" fill="#496076">50 reused</text>
-<rect x="290.0" y="161.0" width="188.2" height="17.0" rx="3" fill="#496076"/>
-<text x="488.2" y="176" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" text-anchor="start" fill="#496076">1.595 s</text>
-<rect x="290.0" y="190.0" width="155.3" height="17.0" rx="3" fill="#007969"/>
-<text x="455.3" y="205" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" text-anchor="start" fill="#007969">1.316 s</text>
-<text x="965.0" y="192" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="700" text-anchor="end" fill="#007969">17.5%</text>
+<rect x="290.0" y="161.0" width="162.2" height="20.0" rx="3" fill="#9db0bf"/>
+<text x="462.2" y="177" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" text-anchor="start" fill="#102336">1.37 s</text>
+<rect x="290.0" y="190.0" width="140.9" height="20.0" rx="3" fill="#007969"/>
+<text x="440.9" y="206" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" text-anchor="start" fill="#102336">1.19 s</text>
+<text x="965.0" y="192" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="700" text-anchor="end" fill="#102336">13%</text>
 <text x="36.0" y="275" font-family="Arial, Helvetica, sans-serif" font-size="23" font-weight="700" text-anchor="start" fill="#102336">951 tokens</text>
 <text x="36.0" y="303" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="400" text-anchor="start" fill="#496076">674 reused</text>
-<rect x="290.0" y="260.0" width="500.1" height="17.0" rx="3" fill="#496076"/>
-<text x="800.1" y="275" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" text-anchor="start" fill="#496076">4.238 s</text>
-<rect x="290.0" y="289.0" width="158.1" height="17.0" rx="3" fill="#007969"/>
-<text x="458.1" y="304" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" text-anchor="start" fill="#007969">1.340 s</text>
-<text x="965.0" y="291" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="700" text-anchor="end" fill="#007969">68.4%</text>
+<rect x="290.0" y="260.0" width="471.7" height="20.0" rx="3" fill="#9db0bf"/>
+<text x="771.7" y="276" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" text-anchor="start" fill="#102336">4.00 s</text>
+<rect x="290.0" y="289.0" width="143.6" height="20.0" rx="3" fill="#007969"/>
+<text x="443.6" y="305" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" text-anchor="start" fill="#102336">1.22 s</text>
+<text x="965.0" y="291" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="700" text-anchor="end" fill="#102336">70%</text>
 </svg>

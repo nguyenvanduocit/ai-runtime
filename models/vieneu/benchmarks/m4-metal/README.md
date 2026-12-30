@@ -4,7 +4,7 @@ Mac mini M4 · 16 GiB · macOS 26.5.2 · December 30, 2026 · Hải Đăng · se
 
 The baseline is the Rust binary saved before the Metal graph changes at `9ca3cff`. Both builds ran as resident processes on the same Mac. Each received five rounds of the same three prompts in three modes, for **90 requests**. A separate experiment alternated five fresh process launches per build.
 
-![First audio and total time with and without the Metal graph and prompt cache](../../../../docs/figures/tts.svg)
+![First audio and total time with and without the Metal graph and prompt cache](chart.svg)
 
 ## Time to first audio
 

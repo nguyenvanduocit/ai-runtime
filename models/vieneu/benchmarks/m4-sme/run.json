@@ -1,0 +1,62 @@
+{
+  "voice": "Hải Đăng",
+  "seed": 42,
+  "rounds": 5,
+  "macos": "26.5.2",
+  "inputs": {
+    "short": "Chào bạn, hôm nay bạn thế nào?",
+    "medium": "Xin chào, mình là Hải Đăng. Bạn đang nghe bản thử nghiệm mới, được tạo trực tiếp trên máy Mac mini.",
+    "long": "Sáng nay, khi thành phố còn chưa thức giấc, tôi đi bộ dọc theo bờ sông. Gió thổi nhẹ qua những hàng cây, mang theo mùi cà phê mới pha từ một quán nhỏ nằm ngay bên kia đường.",
+    "warm": "Hẹn gặp bạn vào một ngày đẹp trời."
+  },
+  "workers": {
+    "current": {
+      "reused_executable": false,
+      "sha256": "79b984b81c6e44b7b868f9d66b9377ff2b8be2314b2a85f9b4dcfecadb1b9189",
+      "ready_ms": 387.35,
+      "initial": {
+        "text": "medium",
+        "first_ms": 44.889,
+        "block_ms": 160.0,
+        "total_ms": 242.983,
+        "audio_s": 4.96,
+        "x": 20.413,
+        "pcm_hash": "b87cbfd66ae23147cb3f188c60e8273ed767bd980d19e11fae818c6440c04d9d"
+      },
+      "launch_first_ms": 432.24,
+      "peak_rss_mib": 299.39
+    },
+    "previous": {
+      "reused_executable": false,
+      "sha256": "f7d7f877b6ceda25d250ad57f4e51eb6b2280ab9347869d7674d56a5ffb7b886",
+      "ready_ms": 527.62,
+      "initial": {
+        "text": "medium",
+        "first_ms": 50.094,
+        "block_ms": 160.0,
+        "total_ms": 339.551,
+        "audio_s": 4.96,
+        "x": 14.6075,
+        "pcm_hash": "b87cbfd66ae23147cb3f188c60e8273ed767bd980d19e11fae818c6440c04d9d"
+      },
+      "launch_first_ms": 577.71,
+      "peak_rss_mib": 292.23
+    },
+    "onnx": {
+      "sha256": "0a239e0b45bffd62d18df9925960696a0b077afe5d2982f533bad1e38b8e9438",
+      "ready_ms": 506.6,
+      "initial": {
+        "text": "medium",
+        "first_ms": 119.204,
+        "block_ms": 320.0,
+        "total_ms": 631.664,
+        "audio_s": 4.96,
+        "x": 7.8523,
+        "pcm_hash": "c4fd154d6a01acb6c7ca027421411f9648ec27bfa72a29f76b91ed098d1f138c"
+      },
+      "launch_first_ms": 625.8,
+      "peak_rss_mib": 896.73
+    }
+  },
+  "interleaved": true
+}
