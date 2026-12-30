@@ -52,7 +52,9 @@ The runtime loads the front end and packs the Vietnamese model in parallel. The 
 
 By default, voice activity detection (VAD) and the token-and-duration decoder run on the CPU. Add `--offload vad`, `--offload decoder` or `--offload both` to move neural computation for those stages to Metal. The CPU still tracks beam hypotheses, timing and endpoints. The [speech kernels](native/metal/speech.metal) batch prerecorded VAD windows and score multiple frames for a six-token context. Failed passes retry on CPU.
 
-Use `--offload none` for latency-sensitive work. In the [paired run with background GPU activity](../../docs/data/tinyasr-offload.json), `both` reduced CPU time across 12 files from 323 to 230 ms, but raised median wall time per warm pair from 241 to 572 ms.
+Use `--offload none` for latency-sensitive work. In the [M4 comparison with an idle GPU before each run](benchmarks/m4-offload/), Hybrid took 44.83 ms per warm pair with the default settings and 94.32 ms with `--offload both`. Moving both stages to Metal cut cumulative CPU time for 12 files by 36%.
+
+In the [paired run with background GPU activity](../../docs/data/tinyasr-offload.json), `both` reduced CPU time across 12 files from 323 to 230 ms, but raised median wall time per warm pair from 241 to 572 ms.
 
 ## Keep the model loaded
 
