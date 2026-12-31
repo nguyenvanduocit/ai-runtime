@@ -45,7 +45,7 @@ def summary(name, directory):
                 for r in csv.DictReader(f)
                 for k in ("first_ms", "total_ms")
             }
-    data = json.loads((directory / "benchmark.json").read_text())
+    data = json.loads((directory / "benchmark.json").read_text(encoding="utf-8"))
     if name == "tinyasr":
         return {
             k + ".warm_pair_ms": median(t for r in runs for t in r["warm"]) * 1000
