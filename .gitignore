@@ -17,6 +17,7 @@ model/
 /models/*/models/
 /benchmarks/runs/
 vendor/
+!/models/tinyasr/vendor/
 *.safetensors
 *.onnx
 *.mlmodel*

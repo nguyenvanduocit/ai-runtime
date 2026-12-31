@@ -1,7 +1,9 @@
 /target/
 /cuda/target/
 /.runtime/
-/vendor/
+/vendor/cache/
+/vendor/tinyasr/target/
+/vendor/tinyasr/Cargo.lock
 /models/
 /*.exe
 __pycache__/
