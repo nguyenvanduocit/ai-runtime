@@ -1,0 +1,14 @@
+[package]
+name = "assistant"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# In your own app: { git = "https://github.com/nguyenvanduocit/ai-runtime", rev = "..." }
+[dependencies]
+clef = { path = "../../models/clef" }
+tinyasr-vi = { path = "../../models/tinyasr" }
+vieneu = { path = "../../models/vieneu/native" }
+
+[profile.release]
+lto = "thin"

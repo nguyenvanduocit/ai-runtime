@@ -118,6 +118,9 @@ def main():
         command(args.action, name)
     if args.action == "verify" and args.model == "all":
         call(ROOT, sys.executable, "-m", "tools.check_gateway")
+        if APPLE:
+            example = ROOT / "examples/assistant"
+            call(example, "cargo", "run", "--release", "--locked", "--", str(MODELS))
 
 
 if __name__ == "__main__":
