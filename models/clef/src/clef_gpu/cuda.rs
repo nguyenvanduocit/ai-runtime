@@ -1,12 +1,11 @@
 use super::*;
-use crate::gpu::{Device, Packed, err, launch};
+use crate::gpu::{Device, Hidden, Packed, err, launch};
 use cuda_core::bytemuck::cast_slice;
-use std::rc::Rc;
 
 pub(super) type Handle = Packed;
 
 #[derive(Clone)]
-pub(crate) struct Gpu(Rc<Device>);
+pub(crate) struct Gpu(Device);
 
 pub(crate) struct Run {
     pub(super) gpu: Gpu,
@@ -14,6 +13,18 @@ pub(crate) struct Run {
 }
 
 impl Tensor {
+    /// A view of backbone states with `cols` values per token.
+    pub fn of_states(hidden: &Hidden, cols: usize) -> Self {
+        Self {
+            buffer: hidden.0.clone(),
+            offset: 0,
+            rows: hidden.len() / cols,
+            cols,
+            stride: cols,
+            dtype: Dtype::F32,
+        }
+    }
+
     pub fn read(&self) -> Result<Vec<f32>, String> {
         assert!(self.dtype == Dtype::F32 && (self.cols == self.stride || self.rows == 1));
         let mut v = vec![0.; self.rows * self.cols];
@@ -50,7 +61,7 @@ impl Tensor {
 
 impl Gpu {
     pub fn new() -> Result<Self, String> {
-        Ok(Self(Rc::new(Device::new()?)))
+        Ok(Self(Device::new()?))
     }
 
     pub(super) fn alloc(&self, rows: usize, cols: usize, dtype: Dtype) -> Result<Tensor, String> {

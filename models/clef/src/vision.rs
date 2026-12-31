@@ -592,7 +592,7 @@ unsafe fn encode_gpu(desc: &VisionEncodeDesc, out_embeds: &mut [f32]) -> Result<
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -610,7 +610,7 @@ mod tests {
     }
 
     /// A 4 x 4 token image at `start`; the features are not looked at.
-    fn image(start: usize) -> ImageSpan {
+    pub(crate) fn image(start: usize) -> ImageSpan {
         ImageSpan {
             start,
             grid: [4, 4],

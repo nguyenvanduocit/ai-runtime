@@ -7,6 +7,12 @@ pub(crate) use crate::qwen35::Qwen35PromptSnap as PromptSnapshot;
 use crate::qwen35::{OUTPUT_EMBEDDINGS, Qwen35};
 use crate::vision::PromptMultimodal;
 
+/// Final normalized states, `hidden_size` values for each token.
+#[cfg(not(windows))]
+pub(crate) type Hidden = Vec<f32>;
+#[cfg(windows)]
+pub(crate) use crate::gpu::Hidden;
+
 pub struct Decoder<'a> {
     checkpoint: &'a Checkpoint,
     model: Qwen35,
@@ -45,7 +51,7 @@ impl Decoder<'_> {
         &mut self,
         tokens: &[u32],
         cuts: &[usize],
-    ) -> Result<(Vec<f32>, Vec<PromptSnapshot>), String> {
+    ) -> Result<(Hidden, Vec<PromptSnapshot>), String> {
         let start = self.position.ok_or("decoder state is invalid")?;
         let end = start + tokens.len();
         if let Some(&t) = tokens.iter().find(|&&t| t as usize >= self.vocab) {
@@ -54,7 +60,6 @@ impl Decoder<'_> {
         let mm = self.multimodal.clone();
         let mut snapshots = Vec::new();
         self.position = None;
-        #[cfg(not(windows))]
         let hidden = self.model.hidden_states(
             self.checkpoint,
             tokens,
@@ -63,35 +68,6 @@ impl Decoder<'_> {
             cuts,
             &mut snapshots,
         )?;
-        // CUDA stops at every cut instead.
-        #[cfg(windows)]
-        let hidden = {
-            let mut hidden = Vec::new();
-            let mut from = start;
-            for to in cuts
-                .iter()
-                .copied()
-                .chain([end])
-                .filter(|&to| to > start && to <= end)
-            {
-                if to > from {
-                    let part = &tokens[from - start..to - start];
-                    hidden.extend(self.model.hidden_states(
-                        self.checkpoint,
-                        part,
-                        from,
-                        mm.as_deref(),
-                    )?);
-                    from = to;
-                }
-                if cuts.contains(&to)
-                    && snapshots.last().is_none_or(|s: &PromptSnapshot| s.pos < to)
-                {
-                    snapshots.extend(self.model.snapshot_prompt(self.checkpoint, to));
-                }
-            }
-            hidden
-        };
         self.position = Some(end);
         Ok((hidden, snapshots))
     }

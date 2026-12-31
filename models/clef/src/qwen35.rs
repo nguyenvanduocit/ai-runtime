@@ -332,23 +332,22 @@ impl Qwen35 {
     }
 
     /// Final normalized state of every token of a chunk that starts at `start_pos`,
-    /// `tokens.len() * hidden` values, for heads that read the sequence. On a Mac the pass also
+    /// `tokens.len() * hidden` values, for heads that read the sequence. The pass also
     /// takes a snapshot at each of the ascending positions `cuts` it goes through.
+    #[cfg(not(windows))]
     pub(crate) fn hidden_states(
         &mut self,
         c: &Checkpoint,
         tokens: &[u32],
         start_pos: usize,
         mm: Option<&PromptMultimodal>,
-        #[cfg(not(windows))] cuts: &[usize],
-        #[cfg(not(windows))] snapshots: &mut Vec<Qwen35PromptSnap>,
+        cuts: &[usize],
+        snapshots: &mut Vec<Qwen35PromptSnap>,
     ) -> Result<Vec<f32>, String> {
         let hidden = self.shape.hidden as usize;
         let mut rows = vec![0.0; tokens.len() * hidden];
         let gpu = c.gpu()?;
-        #[cfg(not(windows))]
         let mut descs = Vec::with_capacity(self.layers.len());
-        #[cfg(not(windows))]
         for l in &mut self.layers {
             let [a, b, d, e, f] = &l.attention;
             descs.push(LayerDesc {
@@ -391,60 +390,55 @@ impl Qwen35 {
             let mrope = mm
                 .filter(|m| m.chunk_needs_mrope(start, chunk.len(), self.rope_delta))
                 .map(|m| m.chunk_mrope_flat(start, chunk.len()));
-            #[cfg(windows)]
-            self.forward_cuda(c, gpu, start, &x, mrope.as_deref(), out)?;
-            #[cfg(not(windows))]
-            {
-                let run = Run {
-                    shape: self.shape,
-                    base_pos: start as u32,
-                    rope_delta: self.rope_delta,
-                    final_norm: self.final_norm.handle.as_ptr(),
-                    mrope_pos: mrope
-                        .as_ref()
-                        .map_or(ptr::null(), |positions| positions.as_ptr()),
-                };
-                let end = start + chunk.len();
-                let here: Vec<_> = cuts
-                    .iter()
-                    .copied()
-                    .filter(|&at| at > start && at <= end)
-                    .collect();
-                let places: Vec<_> = here.iter().map(|&at| (at - start) as u32).collect();
-                let mut copies = vec![ptr::null_mut(); here.len()];
-                let mut error = [0u8; 4096];
-                // SAFETY: the descriptors point into `self.layers`, which outlives the call;
-                // `x` holds `chunk.len()` rows and `out` has room for as many;
-                // `copies` has a place for each cut.
-                let ok = unsafe {
-                    clef_forward(
-                        gpu.handle(),
-                        &run,
-                        descs.as_ptr(),
-                        descs.len(),
-                        x.as_ptr(),
-                        chunk.len(),
-                        out.as_mut_ptr(),
-                        places.as_ptr(),
-                        places.len(),
-                        copies.as_mut_ptr(),
-                        error.as_mut_ptr().cast(),
-                        error.len(),
-                    )
-                };
-                if !ok {
-                    return Err(metal_error(&error));
-                }
-                for (pos, copy) in here.into_iter().zip(copies) {
-                    // SAFETY: the pass handed over the snapshots it took.
-                    let states = unsafe { Snapshot::new(copy) }.ok_or("missing snapshot")?;
-                    snapshots.push(Qwen35PromptSnap {
-                        pos,
-                        rope_delta: mm.map_or(self.rope_delta, |m| m.rope_delta_at(pos)),
-                        states,
-                        qk_slots: qk_slots(&descs),
-                    });
-                }
+            let run = Run {
+                shape: self.shape,
+                base_pos: start as u32,
+                rope_delta: self.rope_delta,
+                final_norm: self.final_norm.handle.as_ptr(),
+                mrope_pos: mrope
+                    .as_ref()
+                    .map_or(ptr::null(), |positions| positions.as_ptr()),
+            };
+            let end = start + chunk.len();
+            let here: Vec<_> = cuts
+                .iter()
+                .copied()
+                .filter(|&at| at > start && at <= end)
+                .collect();
+            let places: Vec<_> = here.iter().map(|&at| (at - start) as u32).collect();
+            let mut copies = vec![ptr::null_mut(); here.len()];
+            let mut error = [0u8; 4096];
+            // SAFETY: the descriptors point into `self.layers`, which outlives the call;
+            // `x` holds `chunk.len()` rows and `out` has room for as many;
+            // `copies` has a place for each cut.
+            let ok = unsafe {
+                clef_forward(
+                    gpu.handle(),
+                    &run,
+                    descs.as_ptr(),
+                    descs.len(),
+                    x.as_ptr(),
+                    chunk.len(),
+                    out.as_mut_ptr(),
+                    places.as_ptr(),
+                    places.len(),
+                    copies.as_mut_ptr(),
+                    error.as_mut_ptr().cast(),
+                    error.len(),
+                )
+            };
+            if !ok {
+                return Err(metal_error(&error));
+            }
+            for (pos, copy) in here.into_iter().zip(copies) {
+                // SAFETY: the pass handed over the snapshots it took.
+                let states = unsafe { Snapshot::new(copy) }.ok_or("missing snapshot")?;
+                snapshots.push(Qwen35PromptSnap {
+                    pos,
+                    rope_delta: mm.map_or(self.rope_delta, |m| m.rope_delta_at(pos)),
+                    states,
+                    qk_slots: qk_slots(&descs),
+                });
             }
         }
         if let Some(m) = mm {

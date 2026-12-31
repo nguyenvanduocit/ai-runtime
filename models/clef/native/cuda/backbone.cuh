@@ -19,6 +19,13 @@ KERNEL rms(float *x, const float *residual, const float *w, half *out, float eps
     }
 }
 
+// Every thread that finds an infinity or a NaN stores the same value.
+KERNEL find_non_finite(const U *x, U *found, U len) {
+    U i = index1();
+    if (i < len && (x[i] & 0x7fffffff) >= 0x7f800000)
+        *found = 1;
+}
+
 KERNEL swiglu(const float *gate, const float *up, half *out) {
     U i = index1();
     out[i] = __float2half(gate[i] * (sigmoid(gate[i]) * up[i]));

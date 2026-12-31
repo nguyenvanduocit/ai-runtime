@@ -136,6 +136,35 @@ impl Checkpoint {
         })
     }
 
+    /// A checkpoint of made-up tensors, each a range of `bytes`.
+    #[cfg(all(test, windows))]
+    pub(crate) fn synthetic(
+        config: Value,
+        bytes: Mmap,
+        tensors: Vec<(String, Range<usize>, Dtype, Vec<usize>)>,
+    ) -> Self {
+        let (mut entries, mut index) = (Vec::new(), HashMap::new());
+        for (name, range, dtype, shape) in tensors {
+            index.insert(name, entries.len());
+            entries.push(Entry {
+                shard: 0,
+                range,
+                dtype,
+                shape,
+                packed: OnceCell::new(),
+                decoded: OnceCell::new(),
+            });
+        }
+        Self {
+            config,
+            shards: vec![bytes],
+            entries,
+            index,
+            aux_buffers: RefCell::new(HashMap::new()),
+            gpu: OnceCell::new(),
+        }
+    }
+
     pub(crate) fn gpu(&self) -> Result<&Device, String> {
         if self.gpu.get().is_none() {
             let gpu = Device::new()?;
