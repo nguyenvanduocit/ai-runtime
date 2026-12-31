@@ -17,9 +17,11 @@ use crate::{
     Checkpoint, Decoder,
     clef_gpu::{Gpu, Run, Tensor},
     decoder::PromptSnapshot,
-    vision::{ImageSpanKey, PromptMultimodal},
+    vision::{ImageSpanKey, PromptMultimodal, decode_base64},
 };
 
+/// What clients and the menu bar app know the model by.
+pub const MODEL_NAME: &str = "clef-flash";
 const SYSTEM_PROMPT: &str = "Read the complete state and schema. Decide every field jointly. Each answer \
 must be exactly one of that field's allowed options.";
 const HEAD_CONFIG: &str = "joint_head_config.json";
@@ -97,7 +99,8 @@ pub struct Request {
     model: String,
     state: Value,
     questions: Vec<Question>,
-    pub images: Vec<String>,
+    /// Image files.
+    pub images: Vec<Vec<u8>>,
 }
 
 impl Request {
@@ -107,17 +110,26 @@ impl Request {
         let (Some(model), Some(state)) = (raw.model, raw.state) else {
             return Err("model and state are required".into());
         };
-        if raw.questions.0.is_empty() {
+        let images = raw.images.iter().map(|image| image_bytes(image));
+        let images = images.collect::<Result<_, _>>()?;
+        Self::new(model, state, &raw.questions.0, images)
+    }
+
+    pub fn new(
+        model: String,
+        state: Value,
+        questions: &[(String, Value)],
+        images: Vec<Vec<u8>>,
+    ) -> Result<Self, String> {
+        if questions.is_empty() {
             return Err("at least one question is required".into());
         }
-        if raw.questions.0.len() > MAX_QUESTIONS {
+        if questions.len() > MAX_QUESTIONS {
             return Err(format!("at most {MAX_QUESTIONS} questions per request"));
         }
-        let questions = raw
-            .questions
-            .0
-            .into_iter()
-            .map(|(id, q)| Question::parse(id, &q))
+        let questions = questions
+            .iter()
+            .map(|(id, q)| Question::parse(id.clone(), q))
             .collect::<Result<Vec<_>, _>>()?;
         if questions.iter().map(|q| q.options.len()).sum::<usize>() > MAX_OPTIONS {
             return Err(format!("at most {MAX_OPTIONS} options per request"));
@@ -126,9 +138,32 @@ impl Request {
             model,
             state,
             questions,
-            images: raw.images,
+            images,
         })
     }
+}
+
+/// A data URL or bare base64. Nothing here reads files or fetches URLs, so a leading `/`
+/// is base64 (every JPEG starts with `/9j/`), not a path.
+fn image_bytes(image: &str) -> Result<Vec<u8>, String> {
+    let image = image.trim();
+    if ["file://", "http://", "https://"]
+        .iter()
+        .any(|scheme| image.starts_with(scheme))
+    {
+        return Err(
+            "images must be base64 or a data:image/... URL; files and links are not read".into(),
+        );
+    }
+    let payload = if image.starts_with("data:") {
+        image
+            .split_once(',')
+            .ok_or("malformed data: image URL (missing comma separator)")?
+            .1
+    } else {
+        image
+    };
+    decode_base64(payload)
 }
 
 impl Question {
@@ -162,11 +197,11 @@ impl Question {
                 })
                 .collect()
             }
-            // serde_json keeps object keys sorted, which is the order the model was trained with.
             Kind::Choice => criteria
                 .and_then(Value::as_object)
                 .map(|m| {
-                    m.iter()
+                    sorted(m)
+                        .into_iter()
                         .map(|(k, v)| (k.clone(), v.clone()))
                         .collect::<Vec<_>>()
                 })
@@ -239,9 +274,17 @@ fn write_json(value: &Value, out: &mut String) {
     }
 }
 
+/// In the order the model was trained with. serde_json has it too, unless another crate in the
+/// program turns on its `preserve_order`.
+fn sorted(map: &Map<String, Value>) -> Vec<(&String, &Value)> {
+    let mut entries: Vec<_> = map.iter().collect();
+    entries.sort_unstable_by_key(|&(key, _)| key);
+    entries
+}
+
 fn write_object(map: &Map<String, Value>, out: &mut String) {
     out.push('{');
-    for (i, (k, v)) in map.iter().enumerate() {
+    for (i, (k, v)) in sorted(map).into_iter().enumerate() {
         if i > 0 {
             out.push(',');
         }

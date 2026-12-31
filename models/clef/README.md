@@ -24,6 +24,10 @@ cargo build --release --locked
 target/release/clef model
 ```
 
+## In a Rust app
+
+The `clef` crate in this folder answers questions inside your own program, without the server. [How to embed it](../../docs/embedding.md)
+
 ## API
 
 The server listens on loopback only. The default port is 8914. Send requests to `POST http://127.0.0.1:8914/v1/systemone`.
@@ -109,7 +113,8 @@ Run `cargo test --release --locked` for small GPU tests. With `model/` installed
 
 | Path | Responsibility |
 |---|---|
-| `src/server.rs` | HTTP requests on 127.0.0.1 |
+| `src/engine.rs`, `src/request.rs` | The library: engine thread, requests and replies |
+| `src/server.rs` | HTTP requests on 127.0.0.1, on top of the library |
 | `src/clef.rs`, `src/clef_gpu.rs`, `native/metal/clef.*` | Question parsing and decision head |
 | `src/qwen35.rs`, `native/metal/backbone.*` | 32-layer backbone |
 | `src/vision.rs`, `native/metal/vision.*` | Image encoding |
