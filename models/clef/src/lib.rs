@@ -1,15 +1,42 @@
-//! Clef decision models (`/v1/systemone`) on Apple M4 and later and NVIDIA CUDA.
+//! Clef answers questions about a text or a picture with probabilities, inside your program. It
+//! runs on the GPU of a Mac with an M4 chip or later, or of a PC with NVIDIA CUDA.
+//!
+//! ```no_run
+//! use clef::{Clef, Request};
+//!
+//! # fn main() -> Result<(), clef::Error> {
+//! let clef = Clef::open("path/to/model")?;
+//! let reply = clef.ask(
+//!     &Request::new("The room is dark, empty and silent.")
+//!         .noul("person", "Is anyone present?")
+//!         .choice("room", "What is happening?", [("empty", "Nobody is here"), ("asleep", "Someone sleeps")])
+//!         .score("light", "How bright is it?", ["dark", "dim", "bright"]),
+//! )?;
+//! assert!(reply.noul("person").unwrap() < 0.1);
+//! assert_eq!(reply.choice("room").unwrap().name, "empty");
+//! assert!(reply.score("light").unwrap().score < 0.2);
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! The model runs on a thread of its own and takes one request at a time. Loaded, it needs about
+//! 6 GB of memory. There is no server, no other process and no network access.
 
 mod checkpoint;
 mod clef;
 mod clef_gpu;
 mod decoder;
+mod engine;
 #[cfg_attr(windows, path = "cuda.rs")]
 #[cfg_attr(not(windows), path = "metal.rs")]
 mod gpu;
 mod qwen35;
-pub mod server;
+mod request;
 mod vision;
+
+pub use clef::MODEL_NAME;
+pub use engine::Clef;
+pub use request::{Choice, Error, Reply, Request, Score};
 
 pub(crate) use checkpoint::Checkpoint;
 pub(crate) use decoder::Decoder;

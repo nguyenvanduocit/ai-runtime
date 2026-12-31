@@ -11,6 +11,7 @@ const BINS: usize = 80;
 const HALO: usize = 3;
 
 unsafe extern "C" {
+    static mut zap_verbose: i32;
     fn zap_open(dir: *const c_char, ane: i32) -> *mut c_void;
     fn zap_close(handle: *mut c_void);
     fn zap_tile(
@@ -103,6 +104,11 @@ impl Frontend {
         }
         true
     }
+}
+
+pub fn verbose() {
+    // SAFETY: called before any model opens, and only read by zap_open.
+    unsafe { zap_verbose = 1 };
 }
 
 pub fn install(models: &mut tinyasr::Models, frontend: Frontend) -> Result<(), String> {

@@ -15,7 +15,7 @@ TinyASR transcribes Vietnamese offline and gives each word a start and end time.
 
 Medians on a Mac mini M4 with two synthetic voices. [Full report](benchmarks/m4-sme/)
 
-[Transcribe files](#transcribe-wav-files) · [Live audio](#stream-directly-from-vieneu) · [Build from source](#build-from-source) · [How it runs on the CPU](#cpu-optimizations) · [Tests](#tests)
+[Transcribe files](#transcribe-wav-files) · [In a Rust app](#in-a-rust-app) · [Live audio](#stream-directly-from-vieneu) · [Build from source](#build-from-source) · [How it runs on the CPU](#cpu-optimizations) · [Tests](#tests)
 
 ## Transcribe WAV files
 
@@ -38,6 +38,10 @@ When the voice detector hears speech but the model writes nothing, which happens
 |---|---|
 | 21 short sentences that came back empty (Common Voice 17 and LSVSC) | 16 gained text, 8 of those within 30% word error |
 | 1,213 clips without speech (ESC-50 folds 3–5 and synthetic noise) | 3 gained a word |
+
+## In a Rust app
+
+The `tinyasr-vi` crate in this folder transcribes recordings and live audio inside your own program, and has a separate voice detector for interruptions. [How to embed it](../../docs/embedding.md)
 
 ## Keep the model loaded
 
@@ -70,7 +74,7 @@ Close stdin to finalize the last sentence. Ignore `partial` if you only need the
 
 ## Build from source
 
-Install Rust 1.88 or later for edition 2024 and `as_chunks`, Python 3.9+, curl and Xcode Command Line Tools. Run `./build-native.sh` on the target machine. The first build needs internet access to download the source, Vietnamese model, Silero VAD and Rust crates. The script verifies SHA-256 checksums before applying `accelerate.patch`. It caches the original source in `vendor/cache/upstream` and regenerates `vendor/tinyasr` on each build.
+Install Rust 1.88 or later for edition 2024 and `as_chunks`, Python 3.9+, curl and Xcode Command Line Tools. Run `./build-native.sh` on the target machine. The first build needs internet access to download the Vietnamese model, Silero VAD and Rust crates. The script verifies the SHA-256 checksums of the models. The library is in `vendor/tinyasr`, changed from the [original](https://github.com/dkaraush/tinyasr/tree/c2e03f26442ab2e4b9e14c3919a85eede2f86d84). `python3 setup.py --upstream` puts the original in `vendor/cache/upstream` for comparisons.
 
 To move a build to a compatible CPU architecture, place `models` next to the executable or pass `--models DIR`. Rebuild with `target-cpu=native` when changing chip generations. The Apple build runs on M4 and later only.
 
@@ -175,4 +179,6 @@ cargo test --release --locked -- --ignored
 cargo test --release --manifest-path vendor/tinyasr/Cargo.toml --features accelerate --lib
 ```
 
-The two WAVs in `examples/` were generated locally with VieNeu v3 Turbo, seed 42 and the two Vietnamese sentences above. Tests compare words case-insensitively, stripping punctuation and preserving Vietnamese diacritics. These synthetic clips exercise the pipeline. Accuracy on human voices, noisy recordings and other dialects remains unmeasured.
+The two WAVs in `examples/` were generated locally with VieNeu v3 Turbo, seed 42 and the two Vietnamese sentences above. Tests compare words case-insensitively, stripping punctuation and preserving Vietnamese diacritics. These synthetic clips exercise the pipeline.
+
+On the first 400 recordings of the Vietnamese [FLEURS](https://huggingface.co/datasets/google/fleurs) test set, read by people, 7.10% of the words are wrong with the CPU and the default beam, ignoring case and punctuation. The text does not depend on the size of the audio blocks. Before the engine kept one second of audio ahead of speech, blocks of 40 ms gave 7.63%, with a wrong first word in 92 recordings instead of 43. Noisy recordings and dialects remain unmeasured.

@@ -1,17 +1,27 @@
 use memmap2::Mmap;
-use std::{collections::HashMap, ffi::CString, fs::File};
+use std::{collections::HashMap, ffi::CString, fs::File, path::Path};
 pub struct Weights {
     map: Mmap,
     index: HashMap<String, [usize; 2]>,
 }
 impl Weights {
-    pub fn open() -> Self {
-        let file = File::open("models/native.bin").expect("Run ./setup-native.sh first");
+    /// Maps `native.bin` in the folder `models`.
+    pub fn open(models: &Path) -> Result<Self, String> {
+        let path = models.join("native.bin");
+        let bad = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
+        let file = File::open(&path).map_err(|e| bad(&e))?;
         // SAFETY: pack.py replaces the complete file atomically. Never edit the mapped inode.
-        let map = unsafe { Mmap::map(&file).unwrap() };
-        let n = u32::from_le_bytes(map[..4].try_into().unwrap()) as usize;
-        let index = serde_json::from_slice(&map[4..4 + n]).unwrap();
-        Self { map, index }
+        let map = unsafe { Mmap::map(&file) }.map_err(|e| bad(&e))?;
+        let head = map.first_chunk().map(|n| u32::from_le_bytes(*n) as usize);
+        let index: HashMap<String, [usize; 2]> = head
+            .and_then(|n| map.get(4..4 + n))
+            .and_then(|json| serde_json::from_slice(json).ok())
+            .ok_or_else(|| bad(&"not a packed VieNeu model"))?;
+        let inside = |&[p, n]: &[usize; 2]| p.checked_add(n).is_some_and(|end| end <= map.len());
+        if !index.values().all(inside) {
+            return Err(bad(&"the file is incomplete"));
+        }
+        Ok(Self { map, index })
     }
     pub fn get<T: bytemuck::Pod>(&self, key: &str) -> &[T] {
         let [p, n] = self.index[key];

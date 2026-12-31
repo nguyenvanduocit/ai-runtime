@@ -172,10 +172,9 @@ mod tests {
     #[test]
     #[ignore = "requires Metal and packed weights"]
     fn prefill_dispatch_cache_and_tail_rows() {
-        std::env::set_current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/..")).unwrap();
         let _device = DEVICE_TEST.lock().unwrap();
         assert!(metal());
-        let w = Weights::open();
+        let w = Weights::open(crate::check::models()).unwrap();
         let mut b = Transformer::new(&w, false);
         // A failed graph must leave the CPU input and caches intact for retry.
         let mut invalid = vec![1.0; 16 * H];

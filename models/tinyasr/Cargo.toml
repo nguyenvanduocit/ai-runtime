@@ -1,9 +1,14 @@
 [package]
-name = "clef-asr"
+name = "tinyasr-vi"
 version = "0.1.0"
 edition = "2024"
 publish = false
 license = "MIT"
+description = "TinyASR: Vietnamese speech to text inside a Rust program on an M4 Mac"
+
+[[bin]]
+name = "clef-asr"
+path = "src/main.rs"
 
 [dependencies]
 tinyasr = { path = "vendor/tinyasr" }

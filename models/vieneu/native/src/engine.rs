@@ -7,7 +7,7 @@ use crate::{
     transformer::{H, Transformer, VERIFY},
 };
 use sea_g2p_rs::{g2p::G2PEngine, lang::vi::Normalizer};
-use std::{cell::RefCell, cmp::Ordering, collections::HashMap, io};
+use std::{cell::RefCell, cmp::Ordering, collections::HashMap, io, path::Path};
 use tokenizers::Tokenizer;
 use vieneu_sampler::{apple::project, sample};
 
@@ -202,29 +202,36 @@ fn ended(text: &[f32], local: &[f32], rival: &mut usize) -> bool {
     }
 }
 impl<'a> Engine<'a> {
-    pub fn new(w: &'a Weights) -> Self {
-        let dict = "models/sea_g2p.bin";
+    /// `models` is the folder with the text dictionary and the tokenizer.
+    pub fn new(w: &'a Weights, models: &Path) -> Result<Self, String> {
+        let dict = models.join("sea_g2p.bin");
+        let shown = dict.display();
+        let path = dict
+            .to_str()
+            .ok_or_else(|| format!("{shown}: the path is not UTF-8"))?;
         let (g2p, norm, tok, presets, backbone, acoustic) = std::thread::scope(|s| {
             let backbone = s.spawn(|| Transformer::new(w, false));
             let acoustic = s.spawn(|| Transformer::new(w, true));
             s.spawn(|| w.touch());
-            let tok = s.spawn(|| Tokenizer::from_file("models/int8/tokenizer.json").unwrap());
+            let tok = s.spawn(|| Tokenizer::from_file(models.join("int8/tokenizer.json")));
             let presets = s.spawn(|| voices(w));
-            let g2p = G2PEngine::new(dict).expect("missing G2P dictionary");
-            let norm = Normalizer::new("vi", Some(dict));
+            let g2p = G2PEngine::new(path).map_err(|e| format!("{shown}: {e}"))?;
+            let norm = Normalizer::new("vi", Some(path));
             // Compile lazy text rules on the inference thread while the Metal
             // pipelines and Core ML models load on independent threads.
             let _ = g2p.phonemize(&norm.normalize("Xin chào.", true));
-            (
+            Ok::<_, String>((
                 g2p,
                 norm,
-                tok.join().unwrap(),
+                tok.join()
+                    .unwrap()
+                    .map_err(|e| format!("int8/tokenizer.json: {e}"))?,
                 presets.join().unwrap(),
                 backbone.join().unwrap(),
                 acoustic.join().unwrap(),
-            )
-        });
-        Self {
+            ))
+        })?;
+        Ok(Self {
             work: RefCell::new(Workspace {
                 backbone,
                 previous: Prompt::default(),
@@ -239,7 +246,12 @@ impl<'a> Engine<'a> {
             presets,
             text: w.f("text_emb"),
             audio: w.get("audio_emb"),
-        }
+        })
+    }
+    pub fn voices(&self) -> Vec<String> {
+        let mut names: Vec<_> = self.presets.keys().cloned().collect();
+        names.sort_unstable();
+        names
     }
     fn word(&self, id: usize) -> &[f32] {
         &self.text[id * H..(id + 1) * H]
@@ -550,12 +562,12 @@ mod tests {
     #[test]
     #[ignore = "requires packed weights and voice assets"]
     fn verified_drafts_preserve_samples_and_rng() {
-        std::env::set_current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/..")).unwrap();
+        let models = crate::check::models();
         let _device = DEVICE_TEST.lock().unwrap();
         assert!(metal());
-        assert!(crate::codec::coreml(false));
-        let w = Weights::open();
-        let e = Engine::new(&w);
+        assert!(crate::codec::coreml(models, false));
+        let w = Weights::open(models).unwrap();
+        let e = Engine::new(&w, models).unwrap();
         let render = |draft| {
             let mut out = Vec::new();
             // Profiled requests must follow the same path as ordinary ones.

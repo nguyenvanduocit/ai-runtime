@@ -1,6 +1,9 @@
 use super::{codec::*, math::*, transformer::*};
+pub fn models() -> &'static std::path::Path {
+    concat!(env!("CARGO_MANIFEST_DIR"), "/../models").as_ref()
+}
 fn get<T: bytemuck::Pod>(file: &str) -> Vec<T> {
-    let b = std::fs::read(format!("models/check/{file}")).unwrap();
+    let b = std::fs::read(models().join("check").join(file)).unwrap();
     bytemuck::cast_slice(&b).to_vec()
 }
 fn compare(label: &str, x: &[f32], y: &[f32]) -> f64 {
@@ -22,8 +25,7 @@ fn compare(label: &str, x: &[f32], y: &[f32]) -> f64 {
 #[test]
 #[ignore = "requires tools/reference.py"]
 fn native_matches_onnx() {
-    std::env::set_current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/..")).unwrap();
-    let w = Weights::open();
+    let w = Weights::open(models()).unwrap();
     let _device = DEVICE_TEST.lock().unwrap();
     assert!(metal());
     let mut c = Codec::new(&w);
@@ -34,7 +36,7 @@ fn native_matches_onnx() {
         audio.extend_from_slice(c.decode(f))
     }
     let mut checks = vec![compare("codec", &audio, &get("mono"))];
-    assert!(coreml(false));
+    assert!(coreml(models(), false));
     let mut c = Codec::new(&w);
     let mut wave = c.decode(&codes[..2]).to_vec();
     for f in codes[2..].chunks(6) {
@@ -96,9 +98,8 @@ pub fn end() {
 #[ignore = "requires packed weights"]
 fn decoder_handles_backpressure_and_disconnect() {
     use crate::pipeline;
-    std::env::set_current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/..")).unwrap();
     let _device = DEVICE_TEST.lock().unwrap();
-    let w = Weights::open();
+    let w = Weights::open(models()).unwrap();
     let mut c = Codec::new(&w);
     let (ready, wait) = std::sync::mpsc::sync_channel(0);
     let mut sizes = Vec::new();
@@ -151,7 +152,7 @@ fn pcm_reuses_packet_storage() {
     let mut buf = Vec::with_capacity(1 + 2 * SAMPLES);
     let samples = [-2., -1., -0.00001, 0., 0.5, 1., 2.];
     begin();
-    crate::output::pcm(&samples, &mut buf);
+    crate::pcm16(&samples, &mut buf);
     end();
     assert_eq!(
         buf,

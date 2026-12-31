@@ -13,7 +13,7 @@ VieNeu v3 Turbo turns Vietnamese text into 48 kHz speech with 25 built-in voices
 
 Medians on a Mac mini M4 at commit `9ae8759`. Peak memory was 299 MiB against 897 MiB for ONNX. [Full report](benchmarks/m4-sme/)
 
-[Quick start](#quick-start) · [Installation](#installation) · [First-block latency](#first-block-latency) · [How it works](#how-inference-runs-on-m4) · [Where the time goes](#where-the-time-goes) · [Tests](#tests)
+[Quick start](#quick-start) · [In a Rust app](#in-a-rust-app) · [Installation](#installation) · [First-block latency](#first-block-latency) · [How it works](#how-inference-runs-on-m4) · [Where the time goes](#where-the-time-goes) · [Tests](#tests)
 
 ## Quick start
 
@@ -25,6 +25,10 @@ After [installation](#installation), run these commands from `models/vieneu/`. M
 ```
 
 That writes a mono 48 kHz, 16-bit PCM WAV to the path given by `-o`, defaulting to `sample.wav`. It replaces the destination only after successful synthesis. Use `--seed 123` to vary the delivery.
+
+### In a Rust app
+
+The `vieneu` crate in `native/` speaks inside your own program and needs no resident process. It returns blocks of samples as they are ready and stops when you drop the iterator. [How to embed it](../../docs/embedding.md)
 
 ### Keep the model loaded
 
@@ -46,9 +50,9 @@ Run `./speak --stdout-f32 "Chào bạn, hôm nay bạn thế nào?" | ../tinyasr
 
 Use a Mac with an M4 chip or later, Xcode Command Line Tools, a Rust toolchain supporting edition 2024 and `File::try_lock`, uv and curl. Run `./setup.sh`. If you already have the Python environment and original weights, you can run `./setup-native.sh` separately.
 
-Initial setup requires internet access. `models.json` pins SHA-256 checksums for [VieNeu-TTS v3 Turbo](https://huggingface.co/pnnbao-ump/VieNeu-TTS-v3-Turbo) and [MOSS Nano](https://huggingface.co/OpenMOSS-Team/MOSS-Audio-Tokenizer-Nano-ONNX). The installer builds the Rust version of [SEA-G2P](https://github.com/pnnbao97/sea-g2p) from a pinned commit. Python prepares data, packs weights and exports Core ML models.
+Initial setup requires internet access. `models.json` pins SHA-256 checksums for [VieNeu-TTS v3 Turbo](https://huggingface.co/pnnbao-ump/VieNeu-TTS-v3-Turbo) and [MOSS Nano](https://huggingface.co/OpenMOSS-Team/MOSS-Audio-Tokenizer-Nano-ONNX). Cargo builds the Rust version of [SEA-G2P](https://github.com/pnnbao97/sea-g2p) from a pinned commit. Python prepares data, packs weights and exports Core ML models.
 
-After setup, Rust runs offline using `models/native.bin`, `models/sea_g2p.bin`, `models/int8/tokenizer.json` and `models/ane/*.mlmodelc`. Keep the directory structure and the executable path `native/target/release/vieneu-native` intact.
+After setup, Rust runs offline using `models/native.bin`, `models/sea_g2p.bin`, `models/int8/tokenizer.json` and `models/ane/*.mlmodelc`. Keep the directory structure. The `speak` command also expects the executable at `native/target/release/vieneu-native`.
 
 ### Windows with an NVIDIA GPU
 

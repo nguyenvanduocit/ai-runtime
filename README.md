@@ -14,7 +14,7 @@ Three AI models that run entirely on your own Mac: one speaks Vietnamese, one tr
 
 **Requirements:** a Mac with an **M4 chip or later** and macOS 26 or later. M1, M2 and M3 are not supported. Clef also runs on [Windows with an NVIDIA GPU](models/clef/README.md#windows-with-nvidia).
 
-[Quick start](#quick-start) · [Why it is fast](#why-it-is-fast) · [Command line and local API](docs/runtime.md) · [How it was measured](docs/README.md)
+[Quick start](#quick-start) · [Use it in a Rust app](#use-it-in-a-rust-app) · [Why it is fast](#why-it-is-fast) · [Command line and local API](docs/runtime.md) · [How it was measured](docs/README.md)
 
 ## Quick start
 
@@ -38,6 +38,26 @@ just setup clef     # Downloads a 6.2 GB model
 ```
 
 The server listens on this Mac only and loads the model on the first request. `./air serve all` adds speech and transcription to the same address. The [runtime guide](docs/runtime.md) lists the HTTP routes and shows example requests.
+
+## Use it in a Rust app
+
+Each engine is also a library that runs inside your program, with no server and no second process:
+
+```toml
+[dependencies]
+vieneu     = { git = "https://github.com/nguyenvanduocit/ai-runtime" }
+tinyasr-vi = { git = "https://github.com/nguyenvanduocit/ai-runtime" }
+clef       = { git = "https://github.com/nguyenvanduocit/ai-runtime" }
+```
+
+```rust
+let heard = TinyAsr::open("models/tinyasr")?.transcribe_i16(&recording)?.text();
+for block in VieNeu::open("models/vieneu")?.stream(&heard, &Options::default())? {
+    speaker.play(&block?);
+}
+```
+
+The [embedding guide](docs/embedding.md) covers the model files, live audio, threads and a complete example.
 
 ## Why it is fast
 
@@ -107,5 +127,5 @@ Each folder in `models/` is a complete engine with its own kernels, setup and te
 ## Credits and licenses
 
 - **VieNeu-TTS** by Phạm Nguyễn Ngọc Bảo. [Sources and versions of the weights](models/vieneu/models.json). Check each project's terms before you redistribute a model.
-- **TinyASR** by Dmytro Karaush. Setup downloads a [pinned version](https://github.com/dkaraush/tinyasr/tree/c2e03f26442ab2e4b9e14c3919a85eede2f86d84), verifies its checksums and applies [our patch](models/tinyasr/accelerate.patch). [License](models/tinyasr/LICENSE.upstream)
+- **TinyASR** by Dmytro Karaush. [Our copy](models/tinyasr/vendor/tinyasr/) starts from [this version](https://github.com/dkaraush/tinyasr/tree/c2e03f26442ab2e4b9e14c3919a85eede2f86d84) and lists its changes. [License](models/tinyasr/LICENSE.upstream)
 - **Clef Flash** by Cloudflare. The engine is adapted from [inferrax](https://github.com/erfanzar/inferrax) by Erfan Zare Chavoshi. [License](models/clef/LICENSE)

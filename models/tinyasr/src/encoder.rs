@@ -131,7 +131,7 @@ pub fn install(models: &mut tinyasr::Models) -> Result<(), String> {
                 return false;
             }
             if !reported.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                eprintln!("Metal encoder completed 23/23 Zapformer layers");
+                crate::note("Metal encoder completed 23/23 Zapformer layers");
             }
             true
         }))

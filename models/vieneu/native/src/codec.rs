@@ -1,13 +1,23 @@
 // Streaming MOSS Nano decoder. Resolve all parameter names once at load time.
 use crate::math::{Attention, Cache, Weights, add, mm, norm, rotate};
-use std::time::{Duration, Instant};
+use std::{
+    ffi::{CString, c_char},
+    os::unix::ffi::OsStrExt,
+    path::Path,
+    time::{Duration, Instant},
+};
 unsafe extern "C" {
-    fn vn_ane(compile: i32) -> i32;
+    fn vn_ane(models: *const c_char, compile: i32) -> i32;
     fn vn_ff(layer: i32, x: *const f32, y: *mut f32) -> i32;
     fn erff(x: f32) -> f32;
 }
-pub fn coreml(compile: bool) -> bool {
-    unsafe { vn_ane(i32::from(compile)) != 0 }
+/// Loads the Core ML networks in the folder `models`, after compiling them if asked to.
+pub fn coreml(models: &Path, compile: bool) -> bool {
+    let Ok(models) = CString::new(models.as_os_str().as_bytes()) else {
+        return false;
+    };
+    // SAFETY: the path is a C string that outlives the call.
+    unsafe { vn_ane(models.as_ptr(), i32::from(compile)) != 0 }
 }
 pub const FRAMES: usize = 6;
 pub const SAMPLES: usize = 3840 * FRAMES;

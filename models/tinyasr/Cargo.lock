@@ -9,16 +9,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 
 [[package]]
-name = "clef-asr"
-version = "0.1.0"
-dependencies = [
- "hound",
- "rubato",
- "serde_json",
- "tinyasr",
-]
-
-[[package]]
 name = "hound"
 version = "3.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -138,6 +128,16 @@ dependencies = [
 [[package]]
 name = "tinyasr"
 version = "0.1.0"
+
+[[package]]
+name = "tinyasr-vi"
+version = "0.1.0"
+dependencies = [
+ "hound",
+ "rubato",
+ "serde_json",
+ "tinyasr",
+]
 
 [[package]]
 name = "unicode-ident"

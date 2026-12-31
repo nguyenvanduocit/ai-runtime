@@ -1,3 +1,5 @@
+mod server;
+
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -19,12 +21,7 @@ fn main() -> ExitCode {
             }
         },
     };
-    #[cfg(target_os = "macos")]
-    if !clef::supported() {
-        eprintln!("Clef needs a Mac with an M4 chip or later");
-        return ExitCode::FAILURE;
-    }
-    match clef::server::run(dir, port, |address| {
+    match server::run(dir, port, |address| {
         println!("ready on http://{address}/v1/systemone")
     }) {
         Ok(()) => ExitCode::SUCCESS,
