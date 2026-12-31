@@ -9,12 +9,6 @@ use std::{
 };
 
 const RECEIVE: &str = r#"set -o pipefail; /usr/bin/nc -d "${AUDIO%:*}" "${AUDIO##*:}" | /opt/homebrew/bin/play -q --buffer 1920 -t raw -r 48000 -c 1 -e signed-integer -b 16 -L -"#;
-pub fn pcm(x: &[f32], dst: &mut Vec<u8>) {
-    dst.extend(
-        x.iter()
-            .flat_map(|v| ((v * 32768.).floor() as i16).to_le_bytes()),
-    );
-}
 pub struct Air {
     listener: TcpListener,
     player: Child,

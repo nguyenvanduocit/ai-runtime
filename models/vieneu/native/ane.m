@@ -7,8 +7,8 @@ static MLModel *models[4];
 static MLMultiArray *features;
 static MLDictionaryFeatureProvider *feed;
 
-static NSURL *pathFor(int i, NSString *ext) {
-    return [NSURL fileURLWithPath:[NSString stringWithFormat:@"models/ane/%d.%@", 41 + 4 * i, ext]];
+static NSURL *pathFor(NSURL *folder, int i, NSString *ext) {
+    return [folder URLByAppendingPathComponent:[NSString stringWithFormat:@"ane/%d.%@", 41 + 4 * i, ext]];
 }
 static BOOL reportPlan(NSURL *url, MLModelConfiguration *cfg) {
     if (@available(macOS 14.4, *)) {
@@ -35,15 +35,16 @@ static BOOL reportPlan(NSURL *url, MLModelConfiguration *cfg) {
     }
     return NO;
 }
-int vn_ane(int compile) {
+int vn_ane(const char *folder, int compile) {
     @autoreleasepool {
+        NSURL *dir = [NSURL fileURLWithFileSystemRepresentation:folder isDirectory:YES relativeToURL:nil];
         NSError *error = nil;
         MLModelConfiguration *cfg = [MLModelConfiguration new];
         cfg.computeUnits = MLComputeUnitsCPUAndNeuralEngine;
         for (int i = 0; i < 4; i++) {
-            NSURL *url = pathFor(i, @"mlmodelc");
+            NSURL *url = pathFor(dir, i, @"mlmodelc");
             if (compile) {
-                NSURL *tmp = [MLModel compileModelAtURL:pathFor(i, @"mlmodel") error:&error];
+                NSURL *tmp = [MLModel compileModelAtURL:pathFor(dir, i, @"mlmodel") error:&error];
                 if (!tmp) {
                     NSLog(@"Core ML compile failed: %@", error);
                     return 0;

@@ -554,6 +554,7 @@ checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 [[package]]
 name = "sea-g2p-rs"
 version = "0.13.1"
+source = "git+https://github.com/pnnbao97/sea-g2p?rev=2bc1c28968e50f03dd9ce937c0069800306cddef#2bc1c28968e50f03dd9ce937c0069800306cddef"
 dependencies = [
  "fancy-regex 0.13.0",
  "memmap2",
@@ -770,12 +771,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
-name = "vieneu-native"
+name = "vieneu"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
  "memmap2",
  "sea-g2p-rs",
+ "serde",
  "serde_json",
  "tokenizers",
  "vieneu-sampler",
