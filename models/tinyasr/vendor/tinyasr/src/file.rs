@@ -21,6 +21,9 @@ use crate::{Models, Word};
 
 /// Frames of silence that end a sentence.
 const LONG: usize = 75;
+/// Frames of silence kept before speech (1 s). The VAD notices speech late, and the first word is lost without them.
+/// With a fixed number, the words don't depend on the size of the chunks.
+const LEAD: usize = (SR / FR) as usize;
 /// Maximum left context frames a subsequent piece may request (4 s).
 const MAX_CTX: usize = (4 * SR / FR) as usize;
 
@@ -35,6 +38,8 @@ pub struct Transcription<'m> {
     vad: VadState,        // where the VAD is: its state, whether it's in speech, the global samples it has heard
     vad_in: bool,
     vad_done: usize,
+    #[cfg(feature = "accelerate")]
+    vad_ahead: alloc::collections::VecDeque<f32>,
     lang: usize, // its place among the model's languages
     beam: usize,
     open0: usize,        // global frame where the next piece starts
@@ -46,6 +51,7 @@ pub struct Transcription<'m> {
     pending: alloc::collections::VecDeque<Vec<Word>>, // multi-piece lookahead (~4 pieces) when tinypar is bound
     ctx_graph: Option<crate::context::ContextGraph>, // context biasing
     eof: bool,
+    blank_penalty: f32,
 }
 
 impl<'m> Transcription<'m> {
@@ -59,9 +65,11 @@ impl<'m> Transcription<'m> {
         Ok(Transcription {
             m, audio: Vec::new(), vf: Vec::new(), base_frame: 0, total_samples: 0, audio_eof: false,
             vad: VadState::new(), vad_in: false, vad_done: 0,
+            #[cfg(feature = "accelerate")]
+            vad_ahead: Default::default(),
             lang, beam: beam.max(1), open0: 0, ctx: 0, eou_tried_to: 0, ended: true, last_end: 0.0,
             para: crate::tinypar::ParaState::new(), pending: alloc::collections::VecDeque::new(),
-            ctx_graph: None, eof: false,
+            ctx_graph: None, eof: false, blank_penalty: 0.0,
         })
     }
 
@@ -87,12 +95,41 @@ impl<'m> Transcription<'m> {
     }
 
     /// Append a chunk of 16 kHz mono f32 samples. Ignored after [`Self::finish`].
+    /// Makes the decoder less willing to write nothing: for a second try on audio that came back empty.
+    pub fn set_blank_penalty(&mut self, penalty: f32) {
+        self.blank_penalty = penalty;
+    }
+
     pub fn push(&mut self, pcm: &[f32]) {
         if self.audio_eof || pcm.is_empty() {
             return;
         }
         self.audio.extend_from_slice(pcm);
         self.total_samples += pcm.len();
+    }
+
+    /// Prefetch VAD for recorded audio, replaying the original push boundaries
+    /// because the start of an utterance depends on when leading silence drains.
+    pub fn push_blocks(&mut self, pcm: &[f32], lengths: &[usize], words: &mut Vec<Word>) {
+        assert_eq!(lengths.iter().sum::<usize>(), pcm.len());
+        if self.audio_eof { return; }
+        #[cfg(feature = "accelerate")]
+        if self.m.vad.detector.is_some() {
+            let off = self.vad_done - self.base_frame * FR as usize + self.vad_ahead.len() * CHUNK;
+            let mut input = self.audio[off..].to_vec();
+            input.extend_from_slice(pcm);
+            let n = input.len() / CHUNK;
+            let mut scores = alloc::vec![0.; n];
+            if n > 0 && self.m.vad.detect(&mut self.vad, &input[..n * CHUNK], &mut scores) {
+                self.vad_ahead.extend(scores);
+            }
+        }
+        let mut rest = pcm;
+        for &n in lengths {
+            self.push(&rest[..n]);
+            rest = &rest[n..];
+            words.extend(self.by_ref().flatten());
+        }
     }
 
     /// Mark end-of-audio: pads any trailing partial 40 ms frame with zeros and allows remaining pieces to flush.
@@ -160,6 +197,9 @@ impl<'m> Transcription<'m> {
                 let Some(chunk) = self.audio.get(off..off + CHUNK) else {
                     break;
                 };
+                #[cfg(feature = "accelerate")]
+                let p = self.vad_ahead.pop_front().unwrap_or_else(|| self.m.vad.chunk(&mut self.vad, chunk));
+                #[cfg(not(feature = "accelerate"))]
                 let p = self.m.vad.chunk(&mut self.vad, chunk);
                 self.vad_in = p > vad_on || (self.vad_in && p > vad_off);
                 self.vad_done += CHUNK;
@@ -272,13 +312,16 @@ impl Transcription<'_> {
         loop {
             let Some(first) = self.speech_from(self.open0) else {
                 if !self.audio_eof && self.ctx == 0 {
-                    // Discard pure silence behind `open0` so long silent stretches don't grow the buffer.
-                    self.open0 = n;
+                    // Discard silence, except the last second, so long silent stretches don't grow the buffer.
+                    self.open0 = self.open0.max(n.saturating_sub(LEAD));
                     self.eou_tried_to = 0;
                     self.drain_old();
                 }
                 return None;
             };
+            if self.ctx == 0 {
+                self.open0 = self.open0.max(first.saturating_sub(LEAD));
+            }
             // the piece: up to 3 s of silence, at most CAP of audio from its first speech
             let cap_end = first + (CAP / FR) as usize;
             // its flags, the 0.24 s looked into after it, and some for the words' times (see `out`)
@@ -333,10 +376,10 @@ impl Transcription<'_> {
             let a = self.open0.saturating_sub(self.ctx).max(self.base_frame);
             let cg = self.ctx_graph.as_ref();
             let (tk, map) = match pre {
-                Some((map, (enc, te))) => (self.m.asr.search(&enc, te, self.lang, self.beam, false, cg), map),
+                Some((map, (enc, te))) => (self.m.asr.search_biased(&enc, te, self.lang, self.beam, false, cg, self.blank_penalty), map),
                 None => {
                     let (x, map) = compress(self.audio_slice(a, b), self.vf_slice(a, b), a as i64);
-                    (self.m.asr.full(&x, self.lang, self.beam, false, cg), map)
+                    (self.m.asr.full(&x, self.lang, self.beam, false, cg, self.blank_penalty), map)
                 }
             };
             let tk: Vec<Token> = if map.is_empty() {

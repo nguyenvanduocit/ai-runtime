@@ -6,7 +6,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::kernels::{Packed, gemm, sigmoid, tanh};
+use crate::kernels::{Packed, gemm_into, sigmoid, tanh};
 
 #[cfg(not(feature = "std"))]
 use crate::compat::F32Ext;
@@ -22,7 +22,14 @@ struct Conv {
     stride: usize,
 }
 
+#[cfg(feature = "accelerate")]
+pub type Detector = alloc::boxed::Box<dyn Fn(&[f32], &[f32], &mut [f32], &mut [f32], &mut [f32]) -> bool + Send + Sync>;
+
 pub struct Vad {
+    #[cfg(feature = "accelerate")]
+    pub(crate) detector: Option<Detector>,
+    #[cfg(all(feature = "accelerate", target_os = "macos", target_arch = "aarch64"))]
+    fft_window: Option<[f32; 256]>,
     basis: Packed, // 258 x 256: rows 0..129 real, 129..258 imaginary
     convs: Vec<Conv>,
     w_ih: Packed,
@@ -80,6 +87,10 @@ impl Vad {
         }
         let (bi, bh) = (wn("decoder.rnn.bias_ih", 4 * H)?, wn("decoder.rnn.bias_hh", 4 * H)?);
         Ok(Vad {
+            #[cfg(feature = "accelerate")]
+            detector: None,
+            #[cfg(all(feature = "accelerate", target_os = "macos", target_arch = "aarch64"))]
+            fft_window: crate::fbank::apple::vad_window(&basis),
             basis: Packed::from_rows(&basis, 258, 256),
             convs,
             w_ih: Packed::from_rows(&wn("decoder.rnn.weight_ih", 4 * H * H)?, 4 * H, H),
@@ -90,12 +101,59 @@ impl Vad {
         })
     }
 
+    fn spectrum(&self, a: &[f32]) -> [f32; 4 * 129] {
+        #[cfg(all(feature = "accelerate", target_os = "macos", target_arch = "aarch64"))]
+        if let Some(w) = &self.fft_window {
+            if let Some(h) = crate::fbank::apple::vad_spectrum(a, w) {
+                return h;
+            }
+        }
+        let mut frames = [0.; 4 * 256];
+        for (i, f) in frames.chunks_exact_mut(256).enumerate() {
+            f.copy_from_slice(&a[i * 128..i * 128 + 256]);
+        }
+        let mut spec = [0.; 4 * 258];
+        gemm_into(&frames, 4, &self.basis, None, &mut spec);
+        let mut out = [0.; 4 * 129];
+        for (row, dst) in spec.chunks_exact(258).zip(out.chunks_exact_mut(129)) {
+            for k in 0..129 {
+                dst[k] = (row[k] * row[k] + row[129 + k] * row[129 + k]).sqrt();
+            }
+        }
+        out
+    }
+
+    #[cfg(feature = "accelerate")]
+    pub(crate) fn weights(&self) -> Vec<&[f32]> {
+        let mut w = vec![self.basis.vad_data()];
+        for c in &self.convs { w.extend([c.w.vad_data(), &c.b]); }
+        w.extend([self.w_ih.vad_data(), self.w_hh.vad_data(), &self.b, &self.out_w,
+                  core::slice::from_ref(&self.out_b)]);
+        w
+    }
+
+    #[cfg(feature = "accelerate")]
+    pub(crate) fn detect(&self, st:&mut VadState, x:&[f32], out:&mut [f32]) -> bool {
+        if let Some(run) = &self.detector
+            && !out.is_empty() && x.len() == out.len()*CHUNK
+            && run(&st.ctx, x, &mut st.h, &mut st.c, out) {
+            st.ctx.copy_from_slice(&x[x.len()-CTX..]);
+            return true;
+        }
+        false
+    }
+
     /// Speech probability of the next 512 samples.
     pub fn chunk(&self, st: &mut VadState, x: &[f32]) -> f32 {
         assert_eq!(x.len(), CHUNK);
+        #[cfg(feature = "accelerate")]
+        if self.detector.is_some() {
+            let mut p = [0.];
+            if self.detect(st, x, &mut p) { return p[0]; }
+        }
         // context + chunk, reflect-padded by 64 on the right
         let n = CTX + CHUNK;
-        let mut a = vec![0.0; n + 64];
+        let mut a = [0.0; CTX + CHUNK + 64];
         a[..CTX].copy_from_slice(&st.ctx);
         a[CTX..n].copy_from_slice(x);
         for i in 0..64 {
@@ -103,24 +161,24 @@ impl Vad {
         }
         st.ctx.copy_from_slice(&x[CHUNK - CTX..]);
         // STFT magnitudes: 4 frames x 129 bins (time-major)
-        let t = (a.len() - 256) / 128 + 1;
-        let mut frames = vec![0.0; t * 256];
-        for (i, f) in frames.chunks_exact_mut(256).enumerate() {
-            f.copy_from_slice(&a[i * 128..i * 128 + 256]);
-        }
-        let spec = gemm(&frames, t, &self.basis, None);
-        let mut h: Vec<f32> = spec.chunks_exact(258).flat_map(|r| (0..129).map(move |k| (r[k] * r[k] + r[129 + k] * r[129 + k]).sqrt())).collect();
-        let (mut frames, mut ch) = (t, 129);
+        let mut h = self.spectrum(&a);
+        let mut columns = [0.; 4 * 129 * 3];
+        let (mut frames, mut ch) = (4, 129);
         for c in &self.convs {
             let out_t = (frames - 1) / c.stride + 1;
-            let col = im2col(&h, frames, ch, out_t, c.stride);
-            h = gemm(&col, out_t, &c.w, Some(&c.b));
-            h.iter_mut().for_each(|v| *v = v.max(0.0));
+            // The columns own all inputs once packed. All four convolution
+            // outputs fit in the original 4 x 129 spectrum buffer.
+            let col = &mut columns[..out_t * ch * 3];
+            im2col(&h, frames, ch, c.stride, col);
+            let out = &mut h[..out_t * c.w.n];
+            gemm_into(col, out_t, &c.w, Some(&c.b), out);
+            out.iter_mut().for_each(|v| *v = v.max(0.0));
             (frames, ch) = (out_t, c.w.n);
         }
-        // one frame of 128 left: LSTM cell (gates i, f, g, o)
-        let gi = gemm(&h[..H], 1, &self.w_ih, Some(&self.b));
-        let gh = gemm(&st.h, 1, &self.w_hh, None);
+        // One frame of 128 left. Reuse the convolution scratch for both LSTM projections.
+        let (gi, gh) = columns[..8 * H].split_at_mut(4 * H);
+        gemm_into(&h[..H], 1, &self.w_ih, Some(&self.b), gi);
+        gemm_into(&st.h, 1, &self.w_hh, None, gh);
         for j in 0..H {
             let g = |k: usize| gi[k * H + j] + gh[k * H + j];
             let (i, f, c, o) = (sigmoid(g(0)), sigmoid(g(1)), tanh(g(2)), sigmoid(g(3)));
@@ -133,12 +191,14 @@ impl Vad {
 }
 
 /// Rows of [channel][tap] for a k=3, pad=1 convolution over time-major input (frames x ch).
-pub fn im2col(x: &[f32], frames: usize, ch: usize, out_frames: usize, stride: usize) -> Vec<f32> {
-    let mut col = vec![0.0; out_frames * ch * 3];
+fn im2col(x: &[f32], frames: usize, ch: usize, stride: usize, col: &mut [f32]) {
     for (t, row) in col.chunks_exact_mut(ch * 3).enumerate() {
         for j in 0..3 {
             let src = (t * stride + j) as isize - 1;
             if src < 0 || src as usize >= frames {
+                for triplet in row.chunks_exact_mut(3) {
+                    triplet[j] = 0.;
+                }
                 continue;
             }
             let s = &x[src as usize * ch..(src as usize + 1) * ch];
@@ -147,5 +207,7 @@ pub fn im2col(x: &[f32], frames: usize, ch: usize, out_frames: usize, stride: us
             }
         }
     }
-    col
 }
+
+#[cfg(all(test, feature = "accelerate", target_os = "macos", target_arch = "aarch64"))]
+include!("../../../check_apple.rs");

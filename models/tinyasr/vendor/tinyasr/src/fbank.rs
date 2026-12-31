@@ -9,6 +9,11 @@ use alloc::vec::Vec;
 #[cfg(not(feature = "std"))]
 use crate::compat::{F32Ext, F64Ext};
 
+#[cfg(all(feature = "accelerate", target_os = "macos", target_arch = "aarch64"))]
+#[allow(unsafe_code)]
+#[path = "../../../apple.rs"]
+pub(crate) mod apple;
+
 pub const BINS: usize = 80;
 const LEN: usize = 400;
 const SHIFT: usize = 160;
@@ -97,6 +102,10 @@ impl Fbank {
             w[j] -= 0.97 * w[j - 1];
         }
         w[0] -= 0.97 * w[0];
+        #[cfg(all(feature = "accelerate", target_os = "macos", target_arch = "aarch64"))]
+        if apple::log_mel(&w, &self.window, &self.mel, out) {
+            return;
+        }
         // Real 512-point FFT via 256-point complex FFT: pack even samples in re, odd samples in im.
         const H: usize = FFT / 2;
         let mut re = [0f32; H];
@@ -138,13 +147,18 @@ impl Fbank {
     /// Frames lo..hi of the audio whose samples from `off` on are `x` (see `frame`).
     pub fn frames_at(&self, x: &[f32], off: usize, lo: usize, hi: usize) -> Vec<f32> {
         let mut out = vec![0.0; (hi - lo) * BINS];
+        self.write_frames(x, off, lo, &mut out);
+        out
+    }
+
+    pub(crate) fn write_frames(&self, x: &[f32], off: usize, lo: usize, out: &mut [f32]) {
+        let count = out.len() / BINS;
         // frames are independent: blocks of 64, one task each (~10k operations a frame)
-        crate::par::chunks_mut(&mut out, 64 * BINS, (hi - lo) * 10_000, |b, o| {
+        crate::par::chunks_mut(out, 64 * BINS, count * 10_000, |b, o| {
             for (j, f) in o.chunks_exact_mut(BINS).enumerate() {
                 self.frame(x, off, lo + b * 64 + j, f);
             }
         });
-        out
     }
 
     /// In-place radix-2 FFT of length FFT / 2 (256), reusing even-indexed twiddles from `self.tw`.

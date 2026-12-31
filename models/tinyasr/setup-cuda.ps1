@@ -4,11 +4,6 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 Set-Location $PSScriptRoot
 if (-not $env:CUDA_TOOLKIT_PATH) { throw 'Set CUDA_TOOLKIT_PATH to a CUDA 13 toolkit' }
-if (-not (Get-Command patch -ErrorAction SilentlyContinue)) {
-    # Git for Windows has one.
-    $git = Split-Path (Split-Path (Get-Command git).Source)
-    $env:PATH += ";$git\usr\bin"
-}
 uv run --no-project --python 3.12 python setup.py
 $env:RUSTFLAGS = '-C target-cpu=native'
 Push-Location cuda

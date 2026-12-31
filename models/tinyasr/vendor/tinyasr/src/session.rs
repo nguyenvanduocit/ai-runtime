@@ -9,10 +9,11 @@
 //! session: to change it, start another one.
 
 use alloc::string::String;
-use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::model::Token;
+#[path = "../../../live_mel.rs"]
+mod live_mel;
 
 #[cfg(not(feature = "std"))]
 use crate::compat::F64Ext;
@@ -51,6 +52,7 @@ pub struct Session<'m> {
     t_start: std::time::Instant,
     lang: usize, // its place among the model's languages
     stream: crate::model::Stream<'m>,
+    refresh: live_mel::Refresh,
     stoks: Vec<Token>,
     pending: Vec<f32>, // input not making a whole frame yet
     aud: Vec<f32>,     // kept audio, whole frames
@@ -65,7 +67,6 @@ pub struct Session<'m> {
     full_at: i64,
     full_dirty: bool,
     quiet: i64,
-    vbuf: Vec<f32>,
     vst: VadState,
     v_on: bool,
     spoke: bool,
@@ -100,9 +101,13 @@ impl<'m> Session<'m> {
             m,
             #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
             t_start: std::time::Instant::now(),
+            // Low CPU mode uses full-context previews on voiced audio.
+            // Do not also run the causal encoder over the same prefix.
+            skip_stream: opt.low_cpu,
             opt,
             lang,
             stream: m.asr.stream(lang),
+            refresh: live_mel::Refresh::default(),
             stoks: Vec::new(),
             pending: Vec::new(),
             aud: Vec::new(),
@@ -117,7 +122,6 @@ impl<'m> Session<'m> {
             full_at: 0,
             full_dirty: false,
             quiet: 0,
-            vbuf: Vec::new(),
             vst: VadState::new(),
             v_on: false,
             spoke: false,
@@ -132,7 +136,6 @@ impl<'m> Session<'m> {
             finished: false,
             ev: Vec::new(),
             unfinished: false,
-            skip_stream: false,
             stream_secs: 0.0,
             stream_aud: 0,
             open_ends: Vec::new(),
@@ -177,11 +180,23 @@ impl<'m> Session<'m> {
         if self.finished {
             return Vec::new();
         }
-        self.pending.extend_from_slice(x);
-        let n = self.pending.len() / FR as usize * FR as usize;
-        let frames: Vec<f32> = self.pending.drain(..n).collect();
-        for f in frames.chunks_exact(FR as usize) {
-            self.frame(f);
+        let mut input = x;
+        if !self.pending.is_empty() {
+            let n = (FR as usize - self.pending.len()).min(input.len());
+            self.pending.extend_from_slice(&input[..n]);
+            if self.pending.len() < FR as usize {
+                return Vec::new();
+            }
+            let mut frame = core::mem::take(&mut self.pending);
+            self.frame(&frame);
+            frame.clear();
+            self.pending = frame;
+            input = &input[n..];
+        }
+        let chunks = input.chunks_exact(FR as usize);
+        self.pending.extend_from_slice(chunks.remainder());
+        for frame in chunks {
+            self.frame(frame);
         }
         core::mem::take(&mut self.ev)
     }
@@ -202,9 +217,8 @@ impl<'m> Session<'m> {
             self.frame(&rest);
         }
         self.finished = true;
-        if !self.skip_stream {
-            self.stream.finish();
-        }
+        // The final pass reads the whole open region. Flushing the preview
+        // encoder would decode a second of padding and discard every token.
         self.redecode(true);
         self.close_last();
         self.commit(true);
@@ -351,25 +365,34 @@ impl<'m> Session<'m> {
         if b * FR - self.open0 < SR / 5 {
             return;
         }
-        let (x, map) = {
-            let (fr, v) = self.frames(a, b);
-            compress(fr, v, a)
-        };
+        let (fr, v) = self.frames(a, b);
+        let map = frame_map(fr.len() / FR as usize, v, a);
         self.dec_len = map.len() as i64 * FR;
         if map.is_empty() {
             return;
         }
+        let samples = self.dec_len as usize + TAIL;
         let t0 = self.now();
-        // the search on this thread: other threads sleep through its small steps (fewer cycles, a few ms later);
-        // in low_cpu mode, mid-sentence live refreshes use greedy (beam 1), while sentence-end / finish use opt.beam
         let beam = if self.opt.low_cpu && !final_pass { 1 } else { self.opt.beam };
-        let tk = self.m.asr.full(&x, self.lang, beam, true, self.ctx_graph.as_ref());
+        let mut cache = core::mem::take(&mut self.refresh);
+        let cached = if self.ctx_graph.is_none() { cache.lookup(&map, beam) } else { None };
+        let tk = if let Some(tk) = cached {
+            tk
+        } else {
+            let (audio, _) = self.frames(a, b);
+            let feats = cache.update(&self.stream.fb, audio, a, &map);
+            let (enc, te) = self.m.asr.encode_full(feats, feats.len() / crate::fbank::BINS, self.lang);
+            let tk = self.m.asr.search(&enc, te, self.lang, beam, true, self.ctx_graph.as_ref());
+            cache.last = self.ctx_graph.is_none().then(|| (beam, tk.clone()));
+            tk
+        };
+        self.refresh = cache;
         let secs = match (t0, self.now()) {
             (Some(a), Some(b)) => b - a,
-            _ => x.len() as f64 / SR as f64 * self.opt.decode_rtf as f64,
+            _ => samples as f64 / SR as f64 * self.opt.decode_rtf as f64,
         };
-        if !self.skip_stream && x.len() >= SR as usize {
-            let rtf = secs / (x.len() as f64 / SR as f64);
+        if !self.skip_stream && samples >= SR as usize {
+            let rtf = secs / (samples as f64 / SR as f64);
             if rtf > 0.45 {
                 self.skip_stream = true;
                 self.stoks.clear();
@@ -517,13 +540,17 @@ impl<'m> Session<'m> {
 
     /// One 40 ms frame (the last one of the audio may be shorter; it is zero padded).
     fn frame(&mut self, fr: &[f32]) {
-        let mut f = vec![0.0; FR as usize];
-        f[..fr.len()].copy_from_slice(fr);
-        self.aud.extend_from_slice(&f);
+        self.aud.extend_from_slice(fr);
+        if fr.len() < FR as usize {
+            self.aud.resize(self.aud.len() + FR as usize - fr.len(), 0.);
+        }
         self.pos += FR;
+        let mut changed = self.last_shown.is_empty();
+        let was_unfinished = self.unfinished;
         if !self.skip_stream {
             let t0 = self.now();
             let new = self.stream.accept(fr);
+            changed |= !new.is_empty();
             self.stoks.extend(new);
             if let (Some(a), Some(b)) = (t0, self.now()) {
                 self.stream_secs += b - a;
@@ -532,16 +559,19 @@ impl<'m> Session<'m> {
                 // passes: drop streaming and rely on the full-context second pass directly
                 if self.stream_aud >= SR && self.stream_secs / (self.stream_aud as f64 / SR as f64) > 0.55 {
                     self.skip_stream = true;
+                    changed = true;
                     self.stoks.clear();
                 }
             }
         }
         // Silero, 32 ms chunks; speech from p > vad_on until p <= vad_off
         let (vad_on, vad_off) = (self.m.asr.vad_on, self.m.asr.vad_off);
-        self.vbuf.extend_from_slice(&f);
-        while self.vbuf.len() >= CHUNK {
-            let p = self.m.vad.chunk(&mut self.vst, &self.vbuf[..CHUNK]);
-            self.vbuf.drain(..CHUNK);
+        // Retained history includes at least the previous 4 s after a trim.
+        // Anchor 512-sample chunks to the original stream, not the buffer.
+        let carry = ((self.pos - FR) % CHUNK as i64) as usize;
+        let start = self.aud.len() - FR as usize - carry;
+        for samples in self.aud[start..].chunks_exact(CHUNK) {
+            let p = self.m.vad.chunk(&mut self.vst, samples);
             self.v_on = p > vad_on || (self.v_on && p > vad_off);
         }
         let voiced = self.v_on;
@@ -591,9 +621,11 @@ impl<'m> Session<'m> {
                 }
                 self.eou = false;
                 if end {
+                    changed = true;
                     self.end_sentence();
                 }
             } else if q == if head { 75 } else { 40 } {
+                changed = true;
                 self.end_sentence();
             }
             self.quiet = q - 1;
@@ -615,9 +647,14 @@ impl<'m> Session<'m> {
             && (self.pos - self.full_at) as f64 >= self.gap
             && (self.quiet >= PAUSE || self.pos - self.full_at >= refresh)
         {
+            changed = true;
             self.redecode(false);
         }
-        self.display();
+        // The display key contains text only. New VAD timings alone cannot
+        // change it, so avoid reconstructing every open word on those frames.
+        if changed || was_unfinished != self.unfinished {
+            self.display();
+        }
     }
 }
 
@@ -625,14 +662,24 @@ impl<'m> Session<'m> {
 /// 1.6 s to 0.8 + 0.8 s (Silero can mark speech ~0.5 s late; ~2 s of leading silence made the model write nothing for a
 /// whole sentence), and 0.8 s of silence after. Returns the audio and the original frame of each kept frame.
 pub(crate) fn compress(fr: &[f32], v: &[bool], a: i64) -> (Vec<f32>, Vec<i64>) {
-    let n = fr.len() / FR as usize;
+    let keep = frame_map(fr.len() / FR as usize, v, a);
+    let mut x = Vec::with_capacity(keep.len() * FR as usize + TAIL);
+    for &id in &keep {
+        let k = (id - a) as usize;
+        x.extend_from_slice(&fr[k * FR as usize..(k + 1) * FR as usize]);
+    }
+    x.resize(x.len() + TAIL, 0.0);
+    (x, keep)
+}
+
+fn frame_map(n: usize, v: &[bool], a: i64) -> Vec<i64> {
     let voiced = |i: usize| v.get(i).copied().unwrap_or(false);
     let first = (0..n).find(|&i| voiced(i));
     let mut keep = Vec::new();
     let mut i = 0;
     while i < n {
         if voiced(i) {
-            keep.push(i);
+            keep.push(a + i as i64);
             i += 1;
             continue;
         }
@@ -644,17 +691,12 @@ pub(crate) fn compress(fr: &[f32], v: &[bool], a: i64) -> (Vec<f32>, Vec<i64>) {
         for k in i..j {
             let ok = if lead { j - k <= 25 } else { j - i <= 40 || k - i < 20 || j - k <= 20 };
             if ok || (j == n && k - i < 20) {
-                keep.push(k);
+                keep.push(a + k as i64);
             }
         }
         i = j;
     }
-    let mut x = Vec::with_capacity(keep.len() * FR as usize + TAIL);
-    for &k in &keep {
-        x.extend_from_slice(&fr[k * FR as usize..(k + 1) * FR as usize]);
-    }
-    x.resize(x.len() + TAIL, 0.0);
-    (x, keep.into_iter().map(|k| a + k as i64).collect())
+    keep
 }
 
 /// Index j of the longest gap between word j and j + 1.

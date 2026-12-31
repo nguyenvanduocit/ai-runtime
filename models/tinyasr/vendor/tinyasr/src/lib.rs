@@ -153,7 +153,104 @@ pub struct Models {
     exec: Option<alloc::sync::Arc<par::Exec>>,
 }
 
+/// Optional Zapformer embedding backend. False requests the reference implementation.
+#[cfg(feature = "accelerate")]
+pub type Frontend = Box<dyn Fn(&[f32], &mut [f32]) -> bool + Send + Sync>;
+
+/// Optional encoder from features to its output: features, language vector, chunk and left context in embedding
+/// rows. None requests the reference implementation.
+#[cfg(feature = "accelerate")]
+pub type Encoder = Box<dyn Fn(&[f32], &[f32], usize, usize) -> Option<Vec<f32>> + Send + Sync>;
+
+/// Optional search over an encoder output that the encoder backend has decoded along the way, for this beam width: the
+/// id, frame and log probability of every token. None requests the reference implementation.
+#[cfg(feature = "accelerate")]
+pub type Search = Box<dyn Fn(&[f32], usize) -> Option<Vec<(u32, u32, f32)>> + Send + Sync>;
+
+/// Read just the frontend in the checkpoint's original OIHW layout for Core ML.
+#[cfg(feature = "accelerate")]
+pub fn frontend_weights(file: std::fs::File) -> Result<Vec<Vec<f32>>, &'static str> {
+    let mut w = model::Tensors::parse_file(file)?;
+    let mut out = Vec::new();
+    for layer in ["conv.0", "conv.3", "conv.5", "convnext.depthwise_conv",
+                  "convnext.pointwise_conv1", "convnext.pointwise_conv2", "out"] {
+        for suffix in ["weight", "bias"] {
+            let (dims, data) = w.take(&format!("encoder_embed.{layer}.{suffix}"))?;
+            out.push(data.f32(&dims));
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(feature = "accelerate")]
+pub use zapformer::graph;
+#[cfg(all(feature = "accelerate", windows))]
+pub use kernels::Grouped;
+#[cfg(all(feature = "accelerate", windows))]
+pub use model::tdt::Codes;
+#[cfg(feature = "accelerate")]
+pub use model::tdt::{Predictor, Score};
+#[cfg(feature = "accelerate")]
+pub use vad::Detector;
+#[cfg(all(feature = "accelerate", target_os = "macos", target_arch = "aarch64"))]
+pub use kernels::sme::supported;
+
 impl Models {
+    pub fn batched_vad(&self) -> bool {
+        #[cfg(feature = "accelerate")]
+        return self.vad.detector.is_some();
+        #[cfg(not(feature = "accelerate"))]
+        false
+    }
+    #[cfg(feature = "accelerate")]
+    pub fn vad_weights(&self) -> Vec<&[f32]> { self.vad.weights() }
+    #[cfg(feature = "accelerate")]
+    pub fn set_detector(&mut self, run: Detector) { self.vad.detector = Some(run); }
+    #[cfg(feature = "accelerate")]
+    pub fn decoder_weights(&self) -> Result<Vec<Vec<f32>>, &'static str> { self.asr.decoder_weights() }
+    #[cfg(feature = "accelerate")]
+    pub fn set_predictor(&mut self, run: Predictor) { self.asr.predictor = Some(run); }
+
+    #[cfg(feature = "accelerate")]
+    pub fn encoder_graph(&self) -> Result<graph::Graph<'_>, &'static str> {
+        graph::build(self.asr.zap.as_ref().ok_or("Expected Zapformer")?)
+    }
+
+    #[cfg(feature = "accelerate")]
+    pub fn set_encoder_backend(&mut self, backend: graph::Backend) -> Result<(), &'static str> {
+        self.asr.zap.as_mut().ok_or("Expected Zapformer")?.backend = Some(backend);
+        Ok(())
+    }
+
+    #[cfg(feature = "accelerate")]
+    pub fn set_search(&mut self, run: Search) { self.asr.searcher = Some(run); }
+
+    /// The tokens of an encoder output, by the CPU unless a search backend knows it.
+    #[cfg(feature = "accelerate")]
+    pub fn search(&self, enc: &[f32], beam: usize) -> Vec<(u32, u32, f32)> {
+        let tokens = self.asr.search(enc, enc.len() / 512, 0, beam, false, None);
+        tokens.iter().map(|t| (t.id, t.frame, t.logp)).collect()
+    }
+
+    #[cfg(all(feature = "accelerate", windows))]
+    pub fn decoder_codes(&self) -> Result<model::tdt::Codes<'_>, &'static str> { self.asr.decoder_codes() }
+
+    #[cfg(feature = "accelerate")]
+    pub fn set_encoder(&mut self, run: Encoder) -> Result<(), &'static str> {
+        self.asr.zap.as_mut().ok_or("Expected Zapformer")?.whole = Some(run);
+        Ok(())
+    }
+
+    #[cfg(feature = "accelerate")]
+    pub fn set_frontend(&mut self, dim: usize, run: Frontend) -> Result<(), &'static str> {
+        let zap = self.asr.zap.as_mut().ok_or("Expected Zapformer")?;
+        if dim != zap.d0 {
+            return Err("Frontend output dimension mismatch");
+        }
+        zap.frontend = Some(run);
+        Ok(())
+    }
+
     pub fn load(f: Files) -> Result<Models, &'static str> {
         Ok(Models {
             asr: crate::model::Model::from_bytes(f.asr)?,

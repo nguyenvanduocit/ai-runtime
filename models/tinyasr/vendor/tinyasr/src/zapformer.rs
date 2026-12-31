@@ -307,6 +307,19 @@ impl ZapEmbed {
 // ---------------------------------------------------------------------------------------------- relpos basis
 
 /// Triangular angular-frequency basis for relative lags `-(t-1)..=(t-1)`.
+// Relative positions depend only on the offset. All four stacks, all
+// windows and all sessions can use slices of one centered table.
+fn relative_basis(t: usize) -> Packed {
+    let width = 2 * NUM_FREQS;
+    #[cfg(feature = "accelerate")]
+    if t <= 256 {
+        static TABLE: std::sync::OnceLock<Vec<f32>> = std::sync::OnceLock::new();
+        let data = TABLE.get_or_init(|| angular_freq_basis(256));
+        return Packed::from_rows(&data[(256 - t) * width..], 2 * t - 1, width);
+    }
+    Packed::from_rows(&angular_freq_basis(t), 2 * t - 1, width)
+}
+
 /// Returns row-major `(2*t - 1) x (2 * NUM_FREQS)` where each row is `[re[0..64], im[0..64]]`.
 fn angular_freq_basis(t: usize) -> Vec<f32> {
     let low = 0.001f64;
@@ -706,8 +719,7 @@ impl ZapStack {
             src[i] *= isc;
         }
 
-        let basis = angular_freq_basis(t);
-        let basis_p = Packed::from_rows(&basis, 2 * t - 1, 2 * NUM_FREQS);
+        let basis_p = relative_basis(t);
         for (l, layer) in self.layers.iter().enumerate() {
             layer.forward(&mut src, t, dim, &basis_p, chunk_s, left_chunks);
             let rl = self.residual_scales[l + 1];
@@ -727,7 +739,17 @@ impl ZapStack {
 
 // ---------------------------------------------------------------------------------------------- encoder
 
+#[cfg(feature = "accelerate")]
+#[path = "../../../zap_graph.rs"]
+pub mod graph;
+
 pub struct ZapEncoder {
+    #[cfg(feature = "accelerate")]
+    pub(crate) backend: Option<graph::Backend>,
+    #[cfg(feature = "accelerate")]
+    pub(crate) frontend: Option<crate::Frontend>,
+    #[cfg(feature = "accelerate")]
+    pub(crate) whole: Option<crate::Encoder>,
     embed: ZapEmbed,
     stacks: Vec<ZapStack>,
     out_norm: RmsNorm,
@@ -819,7 +841,28 @@ impl ZapEncoder {
         let out_norm = RmsNorm::load(w, "encoder.out_norm")?;
         let embed = ZapEmbed::load(w, d0)?;
 
-        Ok(Self { embed, stacks, out_norm, d0, enc_dim, ds_max, out_ds })
+        Ok(Self {
+            #[cfg(feature = "accelerate")]
+            frontend: None,
+            #[cfg(feature = "accelerate")]
+            whole: None,
+            #[cfg(feature = "accelerate")]
+            backend: None,
+            embed, stacks, out_norm, d0, enc_dim, ds_max, out_ds
+        })
+    }
+
+    fn embedding(&self, feats: &[f32], t: usize) -> (Vec<f32>, usize) {
+        #[cfg(feature = "accelerate")]
+        if let Some(run) = &self.frontend {
+            let tc = (t - 7) / 2;
+            let mut out = zeros(tc * self.d0);
+            if tc == 0 || run(&feats[..t * 80], &mut out) {
+                return (out, tc);
+            }
+            give(out);
+        }
+        self.embed.forward(feats, t)
     }
 
     /// Encode fbank features `(t x 80)` -> `(t_out x enc_dim)`.
@@ -828,7 +871,14 @@ impl ZapEncoder {
         if t < 7 || feats.len() < t * 80 || lang_vec.len() != self.d0 {
             return (Vec::new(), 0);
         }
-        let (mut e, tc) = self.embed.forward(feats, t);
+        #[cfg(feature = "accelerate")]
+        if let Some(run) = &self.whole
+            && let Some(out) = run(&feats[..t * 80], lang_vec, chunk_size, left_frames)
+        {
+            let steps = out.len() / self.enc_dim;
+            return (out, steps);
+        }
+        let (mut e, tc) = self.embedding(feats, t);
         if tc == 0 {
             return (Vec::new(), 0);
         }
@@ -846,6 +896,14 @@ impl ZapEncoder {
         }
 
         let left_chunks = if chunk_size > 0 { left_frames / chunk_size } else { 0 };
+        #[cfg(feature = "accelerate")]
+        if let Some(run) = &self.backend
+            && run(&mut e, chunk_size, left_chunks)
+        {
+            let steps = tc.div_ceil(self.out_ds);
+            e.truncate(steps * self.enc_dim);
+            return (e, steps);
+        }
         for st in &self.stacks {
             st.forward(&mut e, t_pad, d0, chunk_size, left_chunks);
         }

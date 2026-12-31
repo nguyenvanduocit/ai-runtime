@@ -15,6 +15,9 @@
 
 enum { Tile = 64, Rows = Tile + 6, Mel = 2 * Rows + 7, Dim = 256, Bins = 80 };
 
+// Says on stderr where the networks run.
+int zap_verbose;
+
 static BOOL checkPlan(NSURL *url, MLModelConfiguration *cfg, BOOL ane) API_AVAILABLE(macos(14.4)) {
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
     __block int matched = 0, count = 0;
@@ -32,8 +35,9 @@ static BOOL checkPlan(NSURL *url, MLModelConfiguration *cfg, BOOL ane) API_AVAIL
         dispatch_semaphore_signal(done);
     }];
     if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 60 * NSEC_PER_SEC))) return NO;
-    fprintf(stderr, "Core ML plan: %s preferred for %d/%d Zapformer convolutions\n",
-            ane ? "ANE" : "Metal GPU", matched, count);
+    if (zap_verbose)
+        fprintf(stderr, "Core ML plan: %s preferred for %d/%d Zapformer convolutions\n",
+                ane ? "ANE" : "Metal GPU", matched, count);
     return matched > 0;
 }
 

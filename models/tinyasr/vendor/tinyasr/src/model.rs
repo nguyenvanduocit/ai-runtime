@@ -453,6 +453,12 @@ impl<'a> Tensors<'a> {
         let w = match data {
             // integer weights stay integer (int4 packed two per byte) when the groups tile the row in steps of 16
             Data::Int(q) if q.row == kk && q.group % 16 == 0 => {
+                #[cfg(all(feature = "accelerate", target_os = "macos", target_arch = "aarch64"))]
+                if q.bits == 4 && q.group == 64
+                    && let Some(packed) = crate::kernels::pack::wide(&q.raw, &q.scale, rows, kk)
+                {
+                    return Ok(Linear { w: Weight::Int(packed), b });
+                }
                 Weight::Int(Quant::new(rows, kk, q.group, q.bits == 4, |j, p| q.code(j, p), |j, c| q.scale(j, c * q.group)))
             }
             data => Weight::F32(Packed::from_rows(&data.f32(&d), rows, kk)),
@@ -1322,12 +1328,20 @@ struct DecConv2 {
     gate: f32,
 }
 
+#[cfg(feature = "accelerate")]
+#[path = "../../../tdt.rs"]
+pub mod tdt;
+
 pub struct Model {
+    #[cfg(feature = "accelerate")]
+    pub(crate) predictor: Option<tdt::Predictor>,
+    #[cfg(feature = "accelerate")]
+    pub(crate) searcher: Option<crate::Search>,
     head: Option<Head>,
     embed: Option<Embed>,
     stacks: Vec<Stack>,
     out_down: Vec<f32>,
-    zap: Option<crate::zapformer::ZapEncoder>,
+    pub(crate) zap: Option<crate::zapformer::ZapEncoder>,
     lang_vec: Vec<Vec<f32>>,
     /// tinyasr 4: per-language vector added to the decoder output (empty in older files), so the language code
     /// reaches the joiner at every step and not only the encoder input
@@ -1358,6 +1372,7 @@ pub struct Model {
 pub struct LangInfo {
     pub code: String,
     /// `code` NUL-terminated (the C API hands it out).
+    #[allow(dead_code)]
     pub code0: String,
     /// The full stop a sentence gets when the model wrote none.
     pub full_stop: char,
@@ -1766,6 +1781,10 @@ impl Model {
         let head = Head::load(&mut w, enc_dim, dec_dim)?;
         let (vad_on, vad_off) = vad_thresholds(&w.text)?;
         Ok(Model {
+            #[cfg(feature = "accelerate")]
+            predictor: None,
+            #[cfg(feature = "accelerate")]
+            searcher: None,
             head,
             embed,
             stacks,
@@ -2217,8 +2236,23 @@ impl Model {
         lang: usize,
         beam: usize,
         ctx: Option<&crate::context::ContextGraph>,
+        blank_penalty: f32,
     ) -> Vec<Token> {
-        let ep = self.joiner.enc.apply(enc, t);
+        #[cfg(feature = "accelerate")]
+        let use_device = self.predictor.is_some() && ctx.is_none() && beam <= 4 && blank_penalty == 0.0;
+        #[cfg(not(feature = "accelerate"))]
+        let use_device = false;
+        self.beam_impl(dur, enc, t, lang, beam, ctx, use_device, blank_penalty)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn beam_impl(&self, dur:&Linear, enc:&[f32], t:usize, lang:usize, beam:usize,
+                 ctx:Option<&crate::context::ContextGraph>, use_device:bool, blank_penalty:f32)->Vec<Token> {
+        #[cfg(feature = "accelerate")]
+        let mut cache = tdt::Cache::default();
+        #[cfg(feature = "accelerate")]
+        let mut projected = tdt::Projections::default();
+        let ep = if use_device { Vec::new() } else { self.joiner.enc.apply(enc, t) };
         let mut ihc = IhCache::default();
         let (out, ids) = &self.joiner.out[lang];
         let lsm_into = |v: &[f32], dst: &mut Vec<f32>| {
@@ -2248,6 +2282,10 @@ impl Model {
         let mut top: Vec<(f32, usize)> = Vec::with_capacity(beam + 1);
         let mut cand: Vec<(f32, usize, usize)> = Vec::with_capacity(beam + 1);
         buckets[0] = self.start_beam(lang);
+        if !use_device && buckets[0][0].dec.out.is_empty() {
+            let dec = &mut buckets[0][0].dec;
+            dec.out = self.decoder_out(&dec.ctx, &dec.h, lang);
+        }
         for i in 0..t {
             let mut cur = core::mem::take(&mut buckets[i]);
             for _round in 0..=TDT_MAX_SYM {
@@ -2265,38 +2303,71 @@ impl Model {
                     cur.swap(j, best);
                 }
                 cur.truncate(keep);
-                {  // decoder step for the survivors only, as one batch
-                    pend.clear();
-                    pend.extend(cur.iter().filter(|h| h.pending).map(|h| h.toks.last().unwrap().id));
-                    let mut decs: Vec<&mut Decoding> = cur.iter_mut().filter(|h| h.pending).map(|h| { h.pending = false; &mut h.dec }).collect();
-                    self.advance_batch(&mut decs, &pend, &mut ihc);
+                if !use_device {  // decoder step for the survivors only, as one batch
+                    #[cfg(feature = "accelerate")]
+                    let cached = self.lstm.is_none() && self.context == 6;
+                    #[cfg(not(feature = "accelerate"))]
+                    let cached = false;
+                    #[cfg(feature = "accelerate")]
+                    if cached { projected.advance(self, &mut cur, &mut ihc); }
+                    if !cached {
+                        pend.clear();
+                        pend.extend(cur.iter().filter(|h| h.pending).map(|h| h.toks.last().unwrap().id));
+                        let mut decs: Vec<&mut Decoding> = cur.iter_mut().filter(|h| h.pending).map(|h| { h.pending = false; &mut h.dec }).collect();
+                        self.advance_batch(&mut decs, &pend, &mut ihc);
+                    }
                 }
                 let mut stay: Vec<Hyp> = Vec::new(); // zero-duration tokens: same frame, next round
                 let nh = cur.len();
-                let hrows = self.joint_rows(&ep, i, &cur.iter().map(|h| &h.dec).collect::<Vec<_>>());
-                let lgall = out.apply(&hrows, nh);
-                let ldall = dur.apply(&hrows, nh);
+                #[cfg(feature = "accelerate")]
+                let device_scores = if use_device {
+                    let keys: Vec<_> = cur.iter().map(tdt::history).collect();
+                    let Some(rows) = cache.get(self.predictor.as_ref().unwrap(), enc, i, &keys) else {
+                        return self.beam_impl(dur, enc, t, lang, beam, ctx, false, blank_penalty);
+                    };
+                    rows
+                } else { Vec::new() };
+                let (lgall, ldall) = if use_device { (Vec::new(),Vec::new()) } else {
+                    let hrows = self.joint_rows(&ep, i, &cur.iter().map(|h| &h.dec).collect::<Vec<_>>());
+                    (out.apply(&hrows, nh), dur.apply(&hrows, nh))
+                };
                 let (vn, dn) = (lgall.len() / nh, ldall.len() / nh);
                 for (hi, hy) in cur.iter().enumerate() {
-                    lsm_into(&lgall[hi * vn..(hi + 1) * vn], &mut lt);
-                    lsm_into(&ldall[hi * dn..(hi + 1) * dn], &mut ld);
-                    // this hypothesis' best `beam` (token, duration) pairs
-                    let kk = beam.min(lt.len());
-                    top.clear();
-                    for (idx, &val) in lt.iter().enumerate() {
-                        let biased = if let Some(cg) = ctx {
-                            let id = ids[idx];
-                            if id != 0 { val + cg.delta(hy.ctx, id) } else { val }
-                        } else {
-                            val
-                        };
-                        if top.len() < kk || biased > top.last().unwrap().0 {
-                            let pos = top.iter().position(|&(v, _)| biased > v).unwrap_or(top.len());
-                            top.insert(pos, (biased, idx));
-                            if top.len() > kk {
-                                top.pop();
+                    if !use_device {
+                        lsm_into(&lgall[hi * vn..(hi + 1) * vn], &mut lt);
+                        lsm_into(&ldall[hi * dn..(hi + 1) * dn], &mut ld);
+                        // this hypothesis' best `beam` (token, duration) pairs
+                        let kk = beam.min(lt.len());
+                        top.clear();
+                        for (idx, &val) in lt.iter().enumerate() {
+                            let biased = if let Some(cg) = ctx {
+                                let id = ids[idx];
+                                if id != 0 { val + cg.delta(hy.ctx, id) } else { val }
+                            } else {
+                                val
+                            };
+                            let biased = if ids[idx] == 0 { biased - blank_penalty } else { biased };
+                            if top.len() < kk || biased > top.last().unwrap().0 {
+                                let pos = top.iter().position(|&(v, _)| biased > v).unwrap_or(top.len());
+                                top.insert(pos, (biased, idx));
+                                if top.len() > kk {
+                                    top.pop();
+                                }
                             }
                         }
+                    }
+                    #[cfg(feature = "accelerate")]
+                    if use_device {
+                        let scores = &device_scores[hi];
+                        top.clear();
+                        lt.resize(ids.len(),0.);
+                        for j in 0..beam {
+                            let id = scores.ids[j] as usize;
+                            lt[id] = scores.tokens[j];
+                            top.push((lt[id],id));
+                        }
+                        ld.clear();
+                        ld.extend_from_slice(&scores.duration);
                     }
                     cand.clear();
                     for &(biased, k) in &top {
@@ -2337,7 +2408,7 @@ impl Model {
                 cur = stay;
             }
             for mut hy in cur {  // still on this frame after TDT_MAX_SYM zero-duration rounds: forced on by one frame
-                if hy.pending {
+                if hy.pending && !use_device {
                     let id = hy.toks.last().map(|x| x.id).unwrap_or(0);
                     self.advance(&mut hy.dec, id);
                     hy.pending = false;
@@ -2365,6 +2436,11 @@ impl Model {
     /// by at least 1; after TDT_MAX_SYM zero-duration tokens in a row by 1). A jump past this chunk's last frame is
     /// carried into the next chunk (`dec.skip`).
     fn greedy_tdt(&self, dur: &Linear, enc: &[f32], t: usize, lang: usize, dec: &mut Decoding, frame0: u32) -> Vec<Token> {
+        #[cfg(feature = "accelerate")]
+        if let Some(predict) = &self.predictor {
+            if let Some(tokens) = tdt::greedy(predict, enc, t, dec, frame0) { return tokens; }
+            if dec.out.is_empty() { dec.out = self.decoder_out(&dec.ctx, &dec.h, lang); }
+        }
         let ep = self.joiner.enc.apply(enc, t);
         let jd = self.joiner.enc.n();
         let (out, ids) = &self.joiner.out[lang];
@@ -2407,9 +2483,10 @@ impl Model {
     /// this thread alone (the encoder still on all): its steps are small, and the other threads sleep through it
     /// instead of spinning between them (live re-decodes on a phone: ~10% fewer cycles, words ~7 ms later). The same
     /// results either way.
-    pub fn full(&self, audio: &[f32], lang: usize, beam: usize, serial_dec: bool, ctx: Option<&crate::context::ContextGraph>) -> Vec<Token> {
+    #[allow(clippy::too_many_arguments)]
+    pub fn full(&self, audio: &[f32], lang: usize, beam: usize, serial_dec: bool, ctx: Option<&crate::context::ContextGraph>, blank_penalty: f32) -> Vec<Token> {
         match self.encode_audio(audio, lang) {
-            Some((enc, te)) => self.search(&enc, te, lang, beam, serial_dec, ctx),
+            Some((enc, te)) => self.search_biased(&enc, te, lang, beam, serial_dec, ctx, blank_penalty),
             None => Vec::new(),
         }
     }
@@ -2420,16 +2497,33 @@ impl Model {
         if t < 16 {
             return None;
         }
+        #[cfg(feature = "std")]
+        let feats = {
+            static BANK: std::sync::OnceLock<Fbank> = std::sync::OnceLock::new();
+            BANK.get_or_init(Fbank::new).frames(audio, 0, t)
+        };
+        #[cfg(not(feature = "std"))]
         let feats = Fbank::new().frames(audio, 0, t);
         Some(self.encode_full(&feats, t, lang))
     }
 
     /// The decoding of an encoder output (`te` frames): beam search, or greedy for `beam` 1.
     pub fn search(&self, enc: &[f32], te: usize, lang: usize, beam: usize, serial_dec: bool, ctx: Option<&crate::context::ContextGraph>) -> Vec<Token> {
+        self.search_biased(enc, te, lang, beam, serial_dec, ctx, 0.0)
+    }
+
+    /// `search` with `blank_penalty` taken off the blank's log-probability (token-and-duration beam search only).
+    #[allow(clippy::too_many_arguments)]
+    pub fn search_biased(&self, enc: &[f32], te: usize, lang: usize, beam: usize, serial_dec: bool, ctx: Option<&crate::context::ContextGraph>, blank_penalty: f32) -> Vec<Token> {
+        #[cfg(feature = "accelerate")]
+        if ctx.is_none() && blank_penalty == 0.0
+            && let Some(tokens) = self.found(enc, te, beam) {
+            return tokens;
+        }
         let search = || {
             if beam > 1 {
                 if let Some(dur) = &self.dur {
-                    return self.beam_tdt(dur, enc, te, lang, beam, ctx);
+                    return self.beam_tdt(dur, enc, te, lang, beam, ctx, blank_penalty);
                 }
                 let mut hyps = self.start_beam(lang);
                 self.beam_rnnt(enc, te, lang, &mut hyps, 0, beam, ctx);
@@ -2466,8 +2560,11 @@ impl Model {
             return (Vec::new(), None);
         }
         let enc = &enc[..te * d];
-        let mut dec = Decoding::new(self, lang);
-        let toks = self.greedy(enc, te, lang, &mut dec, 0);
+        #[cfg(feature = "accelerate")]
+        let found = self.found(enc, te, 1);
+        #[cfg(not(feature = "accelerate"))]
+        let found = None;
+        let toks = found.unwrap_or_else(|| self.greedy(enc, te, lang, &mut Decoding::new(self, lang), 0));
         let p = self.head.as_ref().map(|h| {
             let n = te.min(HEAD_K);
             let mut last = vec![0.0; HEAD_K * d];
@@ -2519,6 +2616,10 @@ impl Decoding {
         if let Some(l) = &m.lstm {  // training runs the LSTM over [blank] + labels: the start state has seen blank
             l.step(&m.dec_emb.row(0), &mut h, &mut c);
         }
+        #[cfg(feature = "accelerate")]
+        if m.predictor.is_some() {
+            return Decoding { ctx, out: Vec::new(), h, c, lang, skip: 0, run: 0 };
+        }
         let out = m.decoder_out(&ctx, &h, lang);
         Decoding { ctx, out, h, c, lang, skip: 0, run: 0 }
     }
@@ -2531,7 +2632,7 @@ impl Decoding {
 pub struct Stream<'m> {
     m: &'m Model,
     lang: usize,
-    fb: Fbank,
+    pub(crate) fb: Fbank,
     audio: Vec<f32>, // samples from `audio0` on (what the next feature frames read)
     audio0: usize,
     feats: Vec<f32>, // feature frames from `feat0` on (what the next chunks read)
@@ -2542,7 +2643,6 @@ pub struct Stream<'m> {
     states: Vec<Vec<LayerState>>,
     processed: usize, // 50 Hz frames through the encoder
     dec: Decoding,
-    finished: bool,
     /// Encoder output of every chunk so far (frames x 512), kept when `keep_enc` is set (tests).
     pub keep_enc: bool,
     pub enc: Vec<f32>,
@@ -2583,7 +2683,6 @@ impl<'m> Stream<'m> {
             states,
             processed: 0,
             dec: Decoding::new(m, lang),
-            finished: false,
             keep_enc: false,
             enc: Vec::new(),
             zap_feats: Vec::new(),
@@ -2598,17 +2697,20 @@ impl<'m> Stream<'m> {
     pub fn accept(&mut self, x: &[f32]) -> Vec<Token> {
         self.audio.extend_from_slice(x);
         let n = self.audio0 + self.audio.len();
-        let ready = if self.finished { Fbank::num_frames(n) } else { Fbank::num_ready(n) };
+        let ready = Fbank::num_ready(n);
         if ready > self.nfeat {
-            let f = self.fb.frames_at(&self.audio, self.audio0, self.nfeat, ready);
-            self.feats.extend_from_slice(&f);
+            let start = self.feats.len();
+            self.feats.resize(start + (ready - self.nfeat) * BINS, 0.);
+            self.fb.write_frames(&self.audio, self.audio0, self.nfeat, &mut self.feats[start..]);
             self.nfeat = ready;
         }
         let mut out = Vec::new();
         let (win, step) = (self.window(), 2 * self.m.chunk);
         while self.chunks * step + win <= self.nfeat {
             let s = self.chunks * step - self.feat0;
-            let t = self.chunk(&self.feats[s * BINS..(s + win) * BINS].to_vec());
+            let feats = core::mem::take(&mut self.feats);
+            let t = self.chunk(&feats[s * BINS..(s + win) * BINS]);
+            self.feats = feats;
             out.extend(t);
             self.chunks += 1;
         }
@@ -2623,15 +2725,6 @@ impl<'m> Stream<'m> {
             self.audio.drain(..a0 - self.audio0);
             self.audio0 = a0;
         }
-        out
-    }
-
-    /// End of input: pad with silence so the last audio goes through (like sherpa-onnx's tail padding).
-    pub fn finish(&mut self) -> Vec<Token> {
-        let pad = vec![0.0; (self.window() * 160).max(16000)];
-        let mut out = self.accept(&pad);
-        self.finished = true;
-        out.extend(self.accept(&[]));
         out
     }
 

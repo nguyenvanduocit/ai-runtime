@@ -24,11 +24,13 @@ cuda = []
 
 [dependencies]
 tinyasr = { path = "../vendor/tinyasr", features = ["accelerate"] }
+tinyasr-vi = { path = ".." }
 cuda-core = { git = "https://github.com/NVIDIA/cuda-rust.git", rev = "bf327fe521ac842f74e8539505a279bd4593f1cb" }
 bytemuck = { version = "1", features = ["derive"] }
-hound = "3.5.1"
-rubato = { version = "0.16.2", default-features = false }
 serde_json = "1"
+
+[dev-dependencies]
+hound = "3.5.1"
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("accelerate"))'] }

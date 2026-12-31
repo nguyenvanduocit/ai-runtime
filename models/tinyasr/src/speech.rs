@@ -1,4 +1,5 @@
 //! Metal inference for the Vietnamese TDT head and Silero VAD.
+use crate::Offload;
 use std::{
     ffi::{CString, c_char, c_void},
     ptr::NonNull,
@@ -119,7 +120,7 @@ impl Engine {
             return false;
         }
         if !self.started {
-            eprintln!("Metal {} active", self.name);
+            crate::note(&format!("Metal {} active", self.name));
             self.started = true
         }
         true
@@ -228,11 +229,11 @@ fn predictor(models: &Models) -> Result<tinyasr::Predictor, String> {
         })
     }))
 }
-pub fn install(models: &mut Models, mode: &str) -> Result<(), String> {
-    if matches!(mode, "both" | "vad") {
+pub fn install(models: &mut Models, mode: Offload) -> Result<(), String> {
+    if matches!(mode, Offload::Both | Offload::Vad) {
         models.set_detector(detector(models)?);
     }
-    if matches!(mode, "both" | "decoder") {
+    if matches!(mode, Offload::Both | Offload::Decoder) {
         models.set_predictor(predictor(models)?);
     }
     Ok(())
@@ -313,7 +314,10 @@ mod tests {
         let mut models = Models::load_file("models/vi.tzf", "models/silero_vad.onnx").unwrap();
         let read = |m: &Models, beam| {
             crate::audio::transcribe(
-                std::fs::File::open("examples/mai-anh.wav").unwrap(),
+                |emit| {
+                    let wav = std::fs::File::open("examples/mai-anh.wav").unwrap();
+                    crate::audio::decode(wav, emit)
+                },
                 m,
                 beam,
                 true,

@@ -1,11 +1,12 @@
-"""Fetch just the pinned Rust sources and Vietnamese models, without the other languages."""
+"""Fetch the pinned Vietnamese models. With --upstream, fetch the original library source too."""
 import concurrent.futures
 import gzip
 import hashlib
-from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 REVISION = "c2e03f26442ab2e4b9e14c3919a85eede2f86d84"
@@ -55,19 +56,9 @@ def verify(path, expected):
 
 
 if __name__ == "__main__":
+    # The library is in vendor/tinyasr. The original one is only for comparisons.
+    wanted = "" if sys.argv[1:] == ["--upstream"] else "models/"
     manifest = (ROOT / "upstream.sha256").read_text().splitlines()
+    manifest = [line for line in manifest if line.split("  ")[1].startswith(wanted)]
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
         list(pool.map(fetch, manifest))
-
-    # Keep the verified downloads pristine, patch a separate build tree.
-    with tempfile.TemporaryDirectory(dir=ROOT / "vendor") as tmp:
-        source = Path(tmp) / "tinyasr"
-        shutil.copytree(CACHE, source, ignore=shutil.ignore_patterns("models"))
-        subprocess.run(["patch", "-s", "-p1", "-i", str(ROOT / "accelerate.patch")],
-                       cwd=source, check=True)
-        for path in source.rglob("*"):
-            if path.is_file():
-                dest = ROOT / "vendor" / "tinyasr" / path.relative_to(source)
-                if not dest.is_file() or path.read_bytes() != dest.read_bytes():
-                    dest.parent.mkdir(parents=True, exist_ok=True)
-                    path.replace(dest)

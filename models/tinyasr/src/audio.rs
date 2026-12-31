@@ -5,7 +5,7 @@ use rubato::{
 use std::io::Read;
 use tinyasr::{Models, SAMPLE_RATE, Transcription, Word};
 
-const BLOCK: usize = 4096;
+pub(crate) const BLOCK: usize = 4096;
 
 /// Longest recording kept in memory for a second try when the first pass writes nothing.
 const RETRY_LIMIT: usize = 30 * SAMPLE_RATE as usize;
@@ -27,16 +27,24 @@ const RETRIES: [Retry; 3] = [
     Retry::BlankPenalty(0.5),
 ];
 
+/// The text of a recording.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Transcript {
+    /// Each word with its start and end in seconds.
     pub words: Vec<Word>,
     /// The words come from a second try and are often wrong.
     pub uncertain: bool,
 }
+impl Transcript {
+    pub fn text(&self) -> String {
+        crate::text(&self.words)
+    }
+}
 
-/// Decode a WAV in fixed blocks. Only the transcript grows with recording length,
+/// Recognize 16 kHz audio that `source` passes on in blocks. Only the transcript grows with recording length,
 /// apart from up to `RETRY_LIMIT` samples kept while there are no words yet.
-pub fn transcribe(
-    reader: impl Read,
+pub(crate) fn transcribe(
+    source: impl FnOnce(&mut dyn FnMut(&[f32])) -> Result<(), String>,
     models: &Models,
     beam: usize,
     retry: bool,
@@ -50,7 +58,7 @@ pub fn transcribe(
     if models.batched_vad() {
         let mut pcm = Vec::with_capacity(65536);
         let mut lengths = Vec::new();
-        decode(reader, |audio| {
+        source(&mut |audio| {
             keep(&mut kept, audio, &words);
             pcm.extend_from_slice(audio);
             lengths.push(audio.len());
@@ -62,7 +70,7 @@ pub fn transcribe(
         })?;
         pass.push_blocks(&pcm, &lengths, &mut words);
     } else {
-        decode(reader, |audio| {
+        source(&mut |audio| {
             keep(&mut kept, audio, &words);
             pass.push(audio);
             words.extend(pass.by_ref().flatten());
@@ -164,7 +172,8 @@ fn sinc() -> SincInterpolationParameters {
     }
 }
 
-fn decode(reader: impl Read, mut emit: impl FnMut(&[f32])) -> Result<(), String> {
+/// Reads a WAV file as 16 kHz mono blocks.
+pub(crate) fn decode(reader: impl Read, mut emit: impl FnMut(&[f32])) -> Result<(), String> {
     let mut wav = WavReader::new(reader).map_err(|e| e.to_string())?;
     let spec = wav.spec();
     let rate = spec.sample_rate;

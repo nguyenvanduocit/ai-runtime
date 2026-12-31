@@ -471,6 +471,16 @@ dependencies = [
  "bytemuck",
  "cuda-core",
  "hound",
+ "serde_json",
+ "tinyasr",
+ "tinyasr-vi",
+]
+
+[[package]]
+name = "tinyasr-vi"
+version = "0.1.0"
+dependencies = [
+ "hound",
  "rubato",
  "serde_json",
  "tinyasr",
