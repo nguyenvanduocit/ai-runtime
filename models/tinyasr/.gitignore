@@ -1,4 +1,6 @@
 /target/
+/cuda/target/
+/.runtime/
 /vendor/
 /models/
 /*.exe

@@ -126,7 +126,38 @@ pub(super) fn greedy(
     Some(tokens)
 }
 
+/// The decoder's INT8 matrices as stored: the gated block's two layers and the context projection, then the token
+/// projection in panels of 16 outputs with a scale per row.
+#[cfg(windows)]
+pub struct Codes<'a> {
+    pub layers: [crate::Grouped<'a>; 3],
+    pub tokens: (&'a [i8], &'a [f32]),
+}
+
 impl Model {
+    /// The tokens if a backend has already searched this encoder output.
+    pub(crate) fn found(&self, enc: &[f32], t: usize, beam: usize) -> Option<Vec<Token>> {
+        let tokens = self.searcher.as_ref()?(enc.get(..t * 512)?, beam)?;
+        let token = |(id, frame, logp)| Token { id, frame, logp };
+        Some(tokens.into_iter().map(token).collect())
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn decoder_codes(&self) -> R<Codes<'_>> {
+        let c = self.dec_conv2.as_ref().ok_or(SHAPE)?;
+        fn layer(l: &Linear, n: usize, k: usize) -> R<crate::Grouped<'_>> {
+            l.w.grouped(n, k, false).ok_or(SHAPE)
+        }
+        Ok(Codes {
+            layers: [
+                layer(&c.lin_in, 512, 512)?,
+                layer(&c.lin_out, 512, 256)?,
+                layer(&self.joiner.dec, 512, 512)?,
+            ],
+            tokens: self.joiner.out.first().and_then(|o| o.0.w.int8(2080, 512)).ok_or(SHAPE)?,
+        })
+    }
+
     pub(crate) fn decoder_weights(&self) -> R<Vec<Vec<f32>>> {
         let c = self.dec_conv2.as_ref().ok_or(SHAPE)?;
         let dur = self.dur.as_ref().ok_or(SHAPE)?;

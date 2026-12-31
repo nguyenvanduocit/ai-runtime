@@ -51,9 +51,29 @@ fn metal_tdt_and_vad_preserve_vieneu_results() {
     }
 }
 
+#[test]
+#[cfg(feature = "cuda")]
+#[ignore = "requires an NVIDIA GPU"]
+fn cuda_recognizes_both_vieneu_voices() {
+    check_voices("cuda", "none");
+}
+
+/// The CUDA build runs these tests from its own folder.
+fn enter() {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
+    if cfg!(feature = "cuda") {
+        std::env::set_current_dir(root).unwrap();
+    }
+}
+
 fn check_device(output: &std::process::Output, device: &str, offload: &str) {
     let log = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{device}: {log}");
+    if device == "cuda" {
+        assert!(log.contains("CUDA encoder active"), "{log}");
+        assert!(!log.contains("switching to CPU"), "{log}");
+        return;
+    }
     for (mode, stage) in [("vad", "VAD"), ("decoder", "decoder")] {
         assert_eq!(
             log.contains(&format!("Metal {stage} active")),
@@ -79,6 +99,7 @@ fn check_device(output: &std::process::Output, device: &str, offload: &str) {
 }
 
 fn check_voices(device: &str, offload: &str) {
+    enter();
     let paths = ["examples/mai-anh.wav", "examples/hai-dang.wav"];
     let expected = [
         "Xin chào các bạn. Hôm nay chúng ta cùng học tiếng Việt.",
@@ -182,6 +203,7 @@ fn rejects_partial_float() {
 
 #[test]
 fn batch_reuses_models_and_recovers_after_missing_file() {
+    enter();
     use std::io::{BufRead, BufReader};
     let mut child = Command::new(env!("CARGO_BIN_EXE_clef-asr"))
         .arg("--batch")

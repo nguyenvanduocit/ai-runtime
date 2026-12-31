@@ -256,7 +256,7 @@
                  Weight::Int(Quant::new(rows, kk, q.group, q.bits == 4, |j, p| q.code(j, p), |j, c| q.scale(j, c * q.group)))
              }
              data => Weight::F32(Packed::from_rows(&data.f32(&d), rows, kk)),
-@@ -1322,12 +1328,18 @@
+@@ -1322,12 +1328,20 @@
      gate: f32,
  }
  
@@ -267,6 +267,8 @@
  pub struct Model {
 +    #[cfg(feature = "accelerate")]
 +    pub(crate) predictor: Option<tdt::Predictor>,
++    #[cfg(feature = "accelerate")]
++    pub(crate) searcher: Option<crate::Search>,
      head: Option<Head>,
      embed: Option<Embed>,
      stacks: Vec<Stack>,
@@ -276,16 +278,18 @@
      lang_vec: Vec<Vec<f32>>,
      /// tinyasr 4: per-language vector added to the decoder output (empty in older files), so the language code
      /// reaches the joiner at every step and not only the encoder input
-@@ -1766,6 +1778,8 @@
+@@ -1766,6 +1780,10 @@
          let head = Head::load(&mut w, enc_dim, dec_dim)?;
          let (vad_on, vad_off) = vad_thresholds(&w.text)?;
          Ok(Model {
 +            #[cfg(feature = "accelerate")]
 +            predictor: None,
++            #[cfg(feature = "accelerate")]
++            searcher: None,
              head,
              embed,
              stacks,
-@@ -2217,8 +2231,23 @@
+@@ -2217,8 +2235,23 @@
          lang: usize,
          beam: usize,
          ctx: Option<&crate::context::ContextGraph>,
@@ -310,7 +314,7 @@
          let mut ihc = IhCache::default();
          let (out, ids) = &self.joiner.out[lang];
          let lsm_into = |v: &[f32], dst: &mut Vec<f32>| {
-@@ -2248,6 +2277,10 @@
+@@ -2248,6 +2281,10 @@
          let mut top: Vec<(f32, usize)> = Vec::with_capacity(beam + 1);
          let mut cand: Vec<(f32, usize, usize)> = Vec::with_capacity(beam + 1);
          buckets[0] = self.start_beam(lang);
@@ -321,7 +325,7 @@
          for i in 0..t {
              let mut cur = core::mem::take(&mut buckets[i]);
              for _round in 0..=TDT_MAX_SYM {
-@@ -2265,39 +2298,72 @@
+@@ -2265,39 +2302,72 @@
                      cur.swap(j, best);
                  }
                  cur.truncate(keep);
@@ -419,7 +423,7 @@
                      cand.clear();
                      for &(biased, k) in &top {
                          for (d, &l) in ld.iter().enumerate() {
-@@ -2337,7 +2403,7 @@
+@@ -2337,7 +2407,7 @@
                  cur = stay;
              }
              for mut hy in cur {  // still on this frame after TDT_MAX_SYM zero-duration rounds: forced on by one frame
@@ -428,7 +432,7 @@
                      let id = hy.toks.last().map(|x| x.id).unwrap_or(0);
                      self.advance(&mut hy.dec, id);
                      hy.pending = false;
-@@ -2365,6 +2431,11 @@
+@@ -2365,6 +2435,11 @@
      /// by at least 1; after TDT_MAX_SYM zero-duration tokens in a row by 1). A jump past this chunk's last frame is
      /// carried into the next chunk (`dec.skip`).
      fn greedy_tdt(&self, dur: &Linear, enc: &[f32], t: usize, lang: usize, dec: &mut Decoding, frame0: u32) -> Vec<Token> {
@@ -440,7 +444,7 @@
          let ep = self.joiner.enc.apply(enc, t);
          let jd = self.joiner.enc.n();
          let (out, ids) = &self.joiner.out[lang];
-@@ -2407,9 +2478,10 @@
+@@ -2407,9 +2482,10 @@
      /// this thread alone (the encoder still on all): its steps are small, and the other threads sleep through it
      /// instead of spinning between them (live re-decodes on a phone: ~10% fewer cycles, words ~7 ms later). The same
      /// results either way.
@@ -453,7 +457,7 @@
              None => Vec::new(),
          }
      }
-@@ -2420,16 +2492,28 @@
+@@ -2420,16 +2496,33 @@
          if t < 16 {
              return None;
          }
@@ -475,6 +479,11 @@
 +    /// `search` with `blank_penalty` taken off the blank's log-probability (token-and-duration beam search only).
 +    #[allow(clippy::too_many_arguments)]
 +    pub fn search_biased(&self, enc: &[f32], te: usize, lang: usize, beam: usize, serial_dec: bool, ctx: Option<&crate::context::ContextGraph>, blank_penalty: f32) -> Vec<Token> {
++        #[cfg(feature = "accelerate")]
++        if ctx.is_none() && blank_penalty == 0.0
++            && let Some(tokens) = self.found(enc, te, beam) {
++            return tokens;
++        }
          let search = || {
              if beam > 1 {
                  if let Some(dur) = &self.dur {
@@ -483,7 +492,21 @@
                  }
                  let mut hyps = self.start_beam(lang);
                  self.beam_rnnt(enc, te, lang, &mut hyps, 0, beam, ctx);
-@@ -2519,6 +2603,10 @@
+@@ -2466,8 +2559,11 @@
+             return (Vec::new(), None);
+         }
+         let enc = &enc[..te * d];
+-        let mut dec = Decoding::new(self, lang);
+-        let toks = self.greedy(enc, te, lang, &mut dec, 0);
++        #[cfg(feature = "accelerate")]
++        let found = self.found(enc, te, 1);
++        #[cfg(not(feature = "accelerate"))]
++        let found = None;
++        let toks = found.unwrap_or_else(|| self.greedy(enc, te, lang, &mut Decoding::new(self, lang), 0));
+         let p = self.head.as_ref().map(|h| {
+             let n = te.min(HEAD_K);
+             let mut last = vec![0.0; HEAD_K * d];
+@@ -2519,6 +2615,10 @@
          if let Some(l) = &m.lstm {  // training runs the LSTM over [blank] + labels: the start state has seen blank
              l.step(&m.dec_emb.row(0), &mut h, &mut c);
          }
@@ -494,7 +517,7 @@
          let out = m.decoder_out(&ctx, &h, lang);
          Decoding { ctx, out, h, c, lang, skip: 0, run: 0 }
      }
-@@ -2531,7 +2619,7 @@
+@@ -2531,7 +2631,7 @@
  pub struct Stream<'m> {
      m: &'m Model,
      lang: usize,
@@ -503,7 +526,7 @@
      audio: Vec<f32>, // samples from `audio0` on (what the next feature frames read)
      audio0: usize,
      feats: Vec<f32>, // feature frames from `feat0` on (what the next chunks read)
-@@ -2542,7 +2630,6 @@
+@@ -2542,7 +2642,6 @@
      states: Vec<Vec<LayerState>>,
      processed: usize, // 50 Hz frames through the encoder
      dec: Decoding,
@@ -511,7 +534,7 @@
      /// Encoder output of every chunk so far (frames x 512), kept when `keep_enc` is set (tests).
      pub keep_enc: bool,
      pub enc: Vec<f32>,
-@@ -2583,7 +2670,6 @@
+@@ -2583,7 +2682,6 @@
              states,
              processed: 0,
              dec: Decoding::new(m, lang),
@@ -519,7 +542,7 @@
              keep_enc: false,
              enc: Vec::new(),
              zap_feats: Vec::new(),
-@@ -2598,17 +2684,20 @@
+@@ -2598,17 +2696,20 @@
      pub fn accept(&mut self, x: &[f32]) -> Vec<Token> {
          self.audio.extend_from_slice(x);
          let n = self.audio0 + self.audio.len();
@@ -544,7 +567,7 @@
              out.extend(t);
              self.chunks += 1;
          }
-@@ -2626,15 +2715,6 @@
+@@ -2626,15 +2727,6 @@
          out
      }
  
@@ -859,7 +882,7 @@
          for (l, layer) in self.layers.iter().enumerate() {
              layer.forward(&mut src, t, dim, &basis_p, chunk_s, left_chunks);
              let rl = self.residual_scales[l + 1];
-@@ -727,7 +739,15 @@
+@@ -727,7 +739,17 @@
  
  // ---------------------------------------------------------------------------------------------- encoder
  
@@ -872,10 +895,12 @@
 +    pub(crate) backend: Option<graph::Backend>,
 +    #[cfg(feature = "accelerate")]
 +    pub(crate) frontend: Option<crate::Frontend>,
++    #[cfg(feature = "accelerate")]
++    pub(crate) whole: Option<crate::Encoder>,
      embed: ZapEmbed,
      stacks: Vec<ZapStack>,
      out_norm: RmsNorm,
-@@ -819,16 +839,35 @@
+@@ -819,7 +841,28 @@
          let out_norm = RmsNorm::load(w, "encoder.out_norm")?;
          let embed = ZapEmbed::load(w, d0)?;
  
@@ -884,11 +909,13 @@
 +            #[cfg(feature = "accelerate")]
 +            frontend: None,
 +            #[cfg(feature = "accelerate")]
++            whole: None,
++            #[cfg(feature = "accelerate")]
 +            backend: None,
 +            embed, stacks, out_norm, d0, enc_dim, ds_max, out_ds
 +        })
-     }
- 
++    }
++
 +    fn embedding(&self, feats: &[f32], t: usize) -> (Vec<f32>, usize) {
 +        #[cfg(feature = "accelerate")]
 +        if let Some(run) = &self.frontend {
@@ -900,20 +927,26 @@
 +            give(out);
 +        }
 +        self.embed.forward(feats, t)
-+    }
-+
+     }
+ 
      /// Encode fbank features `(t x 80)` -> `(t_out x enc_dim)`.
-     /// `chunk_size == 0` runs full-context; `chunk_size > 0` runs causal chunked streaming with `left_frames`.
-     pub fn encode(&self, feats: &[f32], t: usize, lang_vec: &[f32], chunk_size: usize, left_frames: usize) -> (Vec<f32>, usize) {
+@@ -828,7 +871,14 @@
          if t < 7 || feats.len() < t * 80 || lang_vec.len() != self.d0 {
              return (Vec::new(), 0);
          }
 -        let (mut e, tc) = self.embed.forward(feats, t);
++        #[cfg(feature = "accelerate")]
++        if let Some(run) = &self.whole
++            && let Some(out) = run(&feats[..t * 80], lang_vec, chunk_size, left_frames)
++        {
++            let steps = out.len() / self.enc_dim;
++            return (out, steps);
++        }
 +        let (mut e, tc) = self.embedding(feats, t);
          if tc == 0 {
              return (Vec::new(), 0);
          }
-@@ -846,6 +885,14 @@
+@@ -846,6 +896,14 @@
          }
  
          let left_chunks = if chunk_size > 0 { left_frames / chunk_size } else { 0 };
@@ -930,13 +963,23 @@
          }
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -153,7 +153,71 @@
+@@ -153,7 +153,104 @@
      exec: Option<alloc::sync::Arc<par::Exec>>,
  }
  
 +/// Optional Zapformer embedding backend. False requests the reference implementation.
 +#[cfg(feature = "accelerate")]
 +pub type Frontend = Box<dyn Fn(&[f32], &mut [f32]) -> bool + Send + Sync>;
++
++/// Optional encoder from features to its output: features, language vector, chunk and left context in embedding
++/// rows. None requests the reference implementation.
++#[cfg(feature = "accelerate")]
++pub type Encoder = Box<dyn Fn(&[f32], &[f32], usize, usize) -> Option<Vec<f32>> + Send + Sync>;
++
++/// Optional search over an encoder output that the encoder backend has decoded along the way, for this beam width: the
++/// id, frame and log probability of every token. None requests the reference implementation.
++#[cfg(feature = "accelerate")]
++pub type Search = Box<dyn Fn(&[f32], usize) -> Option<Vec<(u32, u32, f32)>> + Send + Sync>;
 +
 +/// Read just the frontend in the checkpoint's original OIHW layout for Core ML.
 +#[cfg(feature = "accelerate")]
@@ -955,6 +998,10 @@
 +
 +#[cfg(feature = "accelerate")]
 +pub use zapformer::graph;
++#[cfg(all(feature = "accelerate", windows))]
++pub use kernels::Grouped;
++#[cfg(all(feature = "accelerate", windows))]
++pub use model::tdt::Codes;
 +#[cfg(feature = "accelerate")]
 +pub use model::tdt::{Predictor, Score};
 +#[cfg(feature = "accelerate")]
@@ -986,6 +1033,25 @@
 +    #[cfg(feature = "accelerate")]
 +    pub fn set_encoder_backend(&mut self, backend: graph::Backend) -> Result<(), &'static str> {
 +        self.asr.zap.as_mut().ok_or("Expected Zapformer")?.backend = Some(backend);
++        Ok(())
++    }
++
++    #[cfg(feature = "accelerate")]
++    pub fn set_search(&mut self, run: Search) { self.asr.searcher = Some(run); }
++
++    /// The tokens of an encoder output, by the CPU unless a search backend knows it.
++    #[cfg(feature = "accelerate")]
++    pub fn search(&self, enc: &[f32], beam: usize) -> Vec<(u32, u32, f32)> {
++        let tokens = self.asr.search(enc, enc.len() / 512, 0, beam, false, None);
++        tokens.iter().map(|t| (t.id, t.frame, t.logp)).collect()
++    }
++
++    #[cfg(all(feature = "accelerate", windows))]
++    pub fn decoder_codes(&self) -> Result<model::tdt::Codes<'_>, &'static str> { self.asr.decoder_codes() }
++
++    #[cfg(feature = "accelerate")]
++    pub fn set_encoder(&mut self, run: Encoder) -> Result<(), &'static str> {
++        self.asr.zap.as_mut().ok_or("Expected Zapformer")?.whole = Some(run);
 +        Ok(())
 +    }
 +
@@ -1060,11 +1126,10 @@
      }
  }
  
-@@ -1578,13 +1599,22 @@
-     q: Vec<i8>,   // ceil(m / 2) pairs x 2k
+@@ -1579,12 +1600,21 @@
      s: Vec<f32>, // pairs x k / group x 4: the scale of each lane of a 2 x 2 block (the row's part of it)
  }
-+
+ 
 +#[cfg(all(feature = "accelerate", target_os = "macos", target_arch = "aarch64"))]
 +#[allow(unsafe_code)]
 +#[path = "../../../native/cpu/pack.rs"]
@@ -1074,7 +1139,7 @@
 +#[allow(unsafe_code)]
 +#[path = "../../../native/cpu/sme.rs"]
 +pub mod sme;
- 
++
  impl Quant {
      /// From codes (int8 values, or int4 in -8..=7) and the scale of each (row, group); `group` divides k and is a
      /// multiple of 16.
@@ -1237,17 +1302,52 @@
                              for l in 0..4 {
                                  dst_p[off + l] = qbuf[kk4 * 4 + l] as u8;
                              }
-@@ -4358,6 +4392,34 @@
+@@ -4358,6 +4392,69 @@
      pub b: Option<Vec<f32>>,
  }
  
++/// INT4 or INT8 weights with one scale per 64 inputs, in the layout of this CPU.
++#[cfg(all(feature = "accelerate", windows))]
++pub struct Grouped<'a>(&'a Quant);
++
++#[cfg(all(feature = "accelerate", windows))]
++impl Grouped<'_> {
++    /// The codes and scales in panels of 64 outputs: 32-bit words of 8 INT4 inputs, the low nibbles first, or of 4 INT8
++    /// inputs. INT4 scales are divided by 16.
++    pub fn wide(&self) -> (Vec<u8>, Vec<f32>) {
++        let q = self.0;
++        let (shift, unit) = if q.int4 { (4, 16.0) } else { (0, 1.0) };
++        let wide = Quant::with_layout(q.n, q.k, 64, q.int4, Lay::Wide, |j, i| q.at(j, i).0 >> shift, |j, c| q.at(j, c * 64).1 * unit);
++        (wide.w, wide.s)
++    }
++}
++
 +#[cfg(feature = "accelerate")]
 +impl Weight {
++    /// INT8 rows with one scale each, in panels of 16 outputs.
++    #[cfg(windows)]
++    pub(crate) fn int8(&self, n: usize, k: usize) -> Option<(&[i8], &[f32])> {
++        match self {
++            Self::I8(q) if q.n == n && q.k == k && q.wide.is_none() => Some((&q.q, &q.s)),
++            _ => None,
++        }
++    }
++    #[cfg(windows)]
++    pub(crate) fn grouped(&self, n: usize, k: usize, int4: bool) -> Option<Grouped<'_>> {
++        match self {
++            Self::Int(q) if q.n == n && q.k == k && q.int4 == int4 && q.group == 64 => Some(Grouped(q)),
++            _ => None,
++        }
++    }
 +    // Decoder dot products read one contiguous output row each.
 +    pub(crate) fn decoder_rows(&self,n:usize,k:usize)->Option<Vec<f32>>{
 +        let mut rows=Vec::with_capacity(n*k);
 +        let q=match self {
 +            Self::Int(q)=>q,
++            Self::I8(q) if q.wide.is_none() && (q.n,q.k)==(n,k) => {
++                for j in 0..n { for i in 0..k { rows.push(q.q[((j/NR)*k+i)*NR+j%NR] as f32*q.s[j]); } }
++                return Some(rows);
++            }
 +            Self::I8(q)=>q.wide.as_ref()?,
 +            Self::F32(p) if (p.n,p.k)==(n,k) => {
 +                for j in 0..n { for i in 0..k { rows.push(p.data[((j/NR)*k+i)*NR+j%NR]); } }

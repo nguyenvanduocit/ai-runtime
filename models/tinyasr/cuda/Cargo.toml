@@ -1,0 +1,44 @@
+[package]
+name = "tinyasr-cuda"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "MIT"
+description = "TinyASR on NVIDIA CUDA for Windows"
+
+[lib]
+name = "tinyasr_cuda"
+
+# The same command as on the other platforms, with `--device cuda`.
+[[bin]]
+name = "clef-asr"
+path = "../src/main.rs"
+
+[[test]]
+name = "vieneu"
+path = "../tests/vieneu.rs"
+
+[features]
+default = ["cuda"]
+cuda = []
+
+[dependencies]
+tinyasr = { path = "../vendor/tinyasr", features = ["accelerate"] }
+cuda-core = { git = "https://github.com/NVIDIA/cuda-rust.git", rev = "bf327fe521ac842f74e8539505a279bd4593f1cb" }
+bytemuck = { version = "1", features = ["derive"] }
+hound = "3.5.1"
+rubato = { version = "0.16.2", default-features = false }
+serde_json = "1"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("accelerate"))'] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
+# Tests change often and run the same kernels.
+[profile.test]
+inherits = "release"
+lto = false
+codegen-units = 16
