@@ -30,6 +30,30 @@ The second command prints JSON with the transcript and each word’s start and e
 
 WAV input supports integer PCM or float32, 1–8 channels and sample rates from 8 to 192 kHz. TinyASR reads blocks and mixes channels down to mono. Memory for transcripts and word timestamps grows with recording length.
 
+### Tell it which names to expect
+
+Names and foreign words are where TinyASR errs most. Put the ones you expect in a UTF-8 text file, one per line and spelled the way you want them written:
+
+```sh
+printf '%s\n' Byzantine Holocaust 'Hải Đăng' > names.txt
+./target/release/clef-asr --hints names.txt --text recording.wav
+```
+
+This works with files, `--batch` and `--stream`. Live `partial` text may show a name only after the sentence is read again.
+
+| 120 recordings from FLEURS, 3,485 words | Names heard | Wrong words |
+|---|---:|---:|
+| No list | 40 of 126 | 272 |
+| 30 names, with the ones that are said | 83 of 126 | 215 |
+| 30 names, none of them said | 41 of 126 | 272 |
+
+- **Up to 64 lines.** List what is likely to be said. A name that sounds close to another word can take its place.
+- **Some names have no effect.** TinyASR skips a line that has a letter it cannot write, that it already knows as a single piece, or that is longer than 12 pieces.
+- **Not with `--fast`,** which would ignore the list.
+- **On a GPU,** the token search moves to the CPU while a list is in use.
+
+The recordings are male readers. The strength of the hints was set on 100 other FLEURS recordings.
+
 ### When the first try is empty
 
 When the voice detector hears speech but the model writes nothing, which happens mostly on short sentences, TinyASR tries again: the audio 1.1 times faster, then 0.9 times, then with a penalty of 0.5 on the decoder's blank. A transcript from a second try has `"uncertain": true` in its JSON (`--text` prints a note on stderr). Show it as unconfirmed. Retries apply to WAV files of up to 30 s with the default beam, not to `--fast` or `--stream`. Use `--no-retry` to turn them off.

@@ -1,4 +1,4 @@
-use crate::{decimate::Decimator, transcript};
+use crate::{decimate::Decimator, hints::Hints, transcript};
 use std::io::Read;
 use tinyasr::{Event, Models, Options, Session, Transcription};
 
@@ -9,12 +9,14 @@ pub fn stream(
     rate: u32,
     fast: bool,
     final_only: bool,
+    hints: &Hints,
 ) -> Result<(), String> {
     let beam = if fast { 1 } else { tinyasr::DEFAULT_BEAM };
     if final_only {
         // Use the same endpointing and full-context beam as WAV. Committed
         // sentences are emitted incrementally, with no speculative previews.
         let mut pass = Transcription::new(models, "vi", beam)?;
+        hints.guide(&mut pass);
         let emit = |pass: &mut Transcription<'_>| {
             for words in pass {
                 if !words.is_empty() {
@@ -38,6 +40,7 @@ pub fn stream(
         ..Options::default()
     };
     let mut session = Session::new(models, "vi", options)?;
+    hints.guide_live(&mut session);
     let publish = |events: Vec<Event>| {
         for event in events {
             let (kind, words) = match event {

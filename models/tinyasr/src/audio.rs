@@ -1,3 +1,4 @@
+use crate::hints::Hints;
 use hound::{SampleFormat, WavReader};
 use rubato::{
     Resampler, SincFixedIn, SincInterpolationParameters, SincInterpolationType, WindowFunction,
@@ -40,8 +41,10 @@ pub fn transcribe(
     models: &Models,
     beam: usize,
     retry: bool,
+    hints: &Hints,
 ) -> Result<Transcript, String> {
     let mut pass = Transcription::new(models, "vi", beam)?;
+    hints.guide(&mut pass);
     let mut words = Vec::new();
     // Greedy decoding has no second try.
     let mut kept = (retry && beam > 1).then(Vec::new);
@@ -74,7 +77,7 @@ pub fn transcribe(
         && let Some(pcm) = kept
     {
         for attempt in RETRIES {
-            let words = try_again(&pcm, models, beam, attempt)?;
+            let words = try_again(&pcm, models, beam, attempt, hints)?;
             if says_something(&words) {
                 return Ok(Transcript {
                     words,
@@ -111,8 +114,10 @@ fn try_again(
     models: &Models,
     beam: usize,
     attempt: Retry,
+    hints: &Hints,
 ) -> Result<Vec<Word>, String> {
     let mut pass = Transcription::new(models, "vi", beam)?;
+    hints.guide(&mut pass);
     let (changed, speed) = match attempt {
         Retry::Speed(speed) => (Some(change_speed(pcm, speed)?), speed as f32),
         Retry::BlankPenalty(penalty) => {

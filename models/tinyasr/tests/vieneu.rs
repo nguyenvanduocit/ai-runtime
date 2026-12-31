@@ -188,6 +188,95 @@ fn check_voices(device: &str, offload: &str) {
 }
 
 #[test]
+fn hints_reach_files_batches_and_streams() {
+    check_hints("cpu");
+}
+
+#[test]
+#[cfg(feature = "cuda")]
+#[ignore = "requires an NVIDIA GPU"]
+fn cuda_follows_hints() {
+    check_hints("cuda");
+}
+
+/// The hint is close to what the speaker says ("học"), so it wins only where it is applied.
+fn check_hints(device: &str) {
+    enter();
+    let path = "examples/mai-anh.wav";
+    let list = std::env::temp_dir().join(format!("hints-{device}-{}.txt", std::process::id()));
+    std::fs::write(
+        &list,
+        "\u{feff}Byzantine\r\nchúng ta cùng đọc tiếng Việt\r\n",
+    )
+    .unwrap();
+    let samples: Vec<u8> = hound::WavReader::open(path)
+        .unwrap()
+        .samples::<i16>()
+        .flat_map(|s| (s.unwrap() as f32 / 32768.).to_le_bytes())
+        .collect();
+    let inputs = [
+        (vec![path], Vec::new()),
+        (vec!["--batch"], format!("{path}\n").into_bytes()),
+        (vec!["--stream", "48000"], samples.clone()),
+        (vec!["--final-only", "--stream", "48000"], samples),
+    ];
+    for (args, input) in inputs {
+        for (hinted, wanted) in [
+            (false, "cùng học tiếng việt"),
+            (true, "cùng đọc tiếng việt"),
+        ] {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_clef-asr"));
+            command.args(["--device", device]);
+            if hinted {
+                command.arg("--hints").arg(&list);
+            }
+            let mut child = command
+                .args(&args)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut stdin = child.stdin.take().unwrap();
+            let output = std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    stdin.write_all(&input).unwrap();
+                    drop(stdin);
+                });
+                child.wait_with_output().unwrap()
+            });
+            check_device(&output, device, "none");
+            let text: Vec<_> = std::str::from_utf8(&output.stdout)
+                .unwrap()
+                .lines()
+                .map(|l| serde_json::from_str::<Value>(l).unwrap())
+                .filter(|e| e["type"] != "partial")
+                .map(|e| words(e["text"].as_str().unwrap()))
+                .collect();
+            assert!(text.join(" ").contains(wanted), "{args:?}: {text:?}");
+        }
+    }
+    std::fs::remove_file(list).unwrap();
+}
+
+#[test]
+fn rejects_unusable_hints() {
+    enter();
+    let fails = |args: &[&str], reason: &str| {
+        let output = Command::new(env!("CARGO_BIN_EXE_clef-asr"))
+            .args(args)
+            .arg("examples/mai-anh.wav")
+            .output()
+            .unwrap();
+        assert!(!output.status.success() && output.stdout.is_empty());
+        let log = String::from_utf8_lossy(&output.stderr);
+        assert!(log.contains(reason), "{log}");
+    };
+    fails(&["--hints", "examples/not-found.txt"], "not-found.txt");
+    fails(&["--fast", "--hints", "Cargo.toml"], "--fast");
+}
+
+#[test]
 fn rejects_partial_float() {
     let mut child = Command::new(env!("CARGO_BIN_EXE_clef-asr"))
         .args(["--stream", "16000"])

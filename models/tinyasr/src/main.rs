@@ -4,6 +4,7 @@ mod decimate;
 mod device;
 #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "accelerate"))]
 mod encoder;
+mod hints;
 mod live;
 #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "accelerate"))]
 mod speech;
@@ -19,7 +20,7 @@ use std::{
 };
 use tinyasr::{Models, Word};
 
-const HELP: &str = "clef-asr [--device cpu|metal|ane|gpu|hybrid|cuda] [--offload none|vad|decoder|both] [--threads N] [--fast] [--no-retry] [--text] [--models DIR] [--batch | [--final-only] --stream 16000|48000 | FILE.wav ...]";
+const HELP: &str = "clef-asr [--device cpu|metal|ane|gpu|hybrid|cuda] [--offload none|vad|decoder|both] [--threads N] [--fast | --hints FILE] [--no-retry] [--text] [--models DIR] [--batch | [--final-only] --stream 16000|48000 | FILE.wav ...]";
 
 fn text(words: &[Word]) -> String {
     let mut text = String::new();
@@ -85,6 +86,7 @@ fn run() -> Result<(), String> {
     let mut retry = true;
     let mut plain = false;
     let mut final_only = false;
+    let mut hints = None;
     let mut dir = None;
     let mut args = env::args().skip(1).peekable();
     while let Some(arg) = args.peek() {
@@ -123,6 +125,10 @@ fn run() -> Result<(), String> {
                 args.next();
                 dir = Some(PathBuf::from(args.next().ok_or(HELP)?));
             }
+            "--hints" => {
+                args.next();
+                hints = Some(PathBuf::from(args.next().ok_or(HELP)?));
+            }
             "--text" => {
                 plain = true;
                 args.next();
@@ -152,6 +158,12 @@ fn run() -> Result<(), String> {
     {
         return Err(HELP.into());
     }
+    let hints = match hints {
+        // Greedy decoding would ignore them.
+        Some(_) if fast => return Err("--hints does not work with --fast".into()),
+        Some(path) => hints::Hints::read(&path)?,
+        None => hints::Hints::default(),
+    };
     let exe = env::current_exe().map_err(|e| e.to_string())?;
     let dir = dir.unwrap_or_else(|| {
         let beside = exe.with_file_name("models");
@@ -239,11 +251,18 @@ fn run() -> Result<(), String> {
     let beam = if fast { 1 } else { tinyasr::DEFAULT_BEAM };
     if files[0] == "--stream" {
         let rate = files[1].parse().map_err(|_| HELP)?;
-        return live::stream(std::io::stdin().lock(), &models, rate, fast, final_only);
+        return live::stream(
+            std::io::stdin().lock(),
+            &models,
+            rate,
+            fast,
+            final_only,
+            &hints,
+        );
     }
     let recognize = |path: &str| {
         let file = File::open(path).map_err(|e| format!("{path}: {e}"))?;
-        audio::transcribe(BufReader::new(file), &models, beam, retry)
+        audio::transcribe(BufReader::new(file), &models, beam, retry, &hints)
     };
     let result = |path: &str, found: &audio::Transcript| {
         let mut value = transcript(&found.words);
