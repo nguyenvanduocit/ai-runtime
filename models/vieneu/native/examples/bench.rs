@@ -6,7 +6,8 @@
 //! Each round speaks a short, a medium and a long sentence in turn, so no request repeats
 //! the one before it. A first round is not counted. Reported are medians of the time to the
 //! first block of sound, the time for the whole clip, the speed against real time and, after
-//! all of it, the peak memory of the process.
+//! all of it, the peak memory of the process. MODELS may also be next to the program, which is
+//! where an app on a phone has its files.
 use std::{env, error::Error, fs, path::PathBuf, time::Instant};
 use vieneu::{Config, Options, SAMPLE_RATE, VieNeu, pcm16};
 
@@ -68,7 +69,10 @@ fn peak_bytes() -> Option<u64> {
 
 fn main() -> Result<(), Box<dyn Error>> {
     let mut args = env::args().skip(1);
-    let models = args.next().ok_or("give the folder with the models")?;
+    let mut models = PathBuf::from(args.next().ok_or("give the folder with the models")?);
+    if !models.exists() {
+        models = env::current_exe()?.with_file_name(&models);
+    }
     let (mut threads, mut rounds, mut stages, mut out) = (0, 5usize, false, None::<PathBuf>);
     let mut voice = String::from("Hải Đăng");
     while let Some(arg) = args.next() {

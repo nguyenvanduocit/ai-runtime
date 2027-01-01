@@ -498,6 +498,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires the downloaded models"]
     fn every_way_in_gives_the_same_words_on_several_threads() {
         let asr = TinyAsr::open(models()).unwrap();
         let pcm = sample("hai-dang.wav");
@@ -550,6 +551,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires the downloaded models"]
     fn the_detector_hears_speech_and_not_silence() {
         let mut vad = VoiceDetector::open(models()).unwrap();
         let mut heard = |pcm: &[i16]| {

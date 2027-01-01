@@ -12,6 +12,7 @@ fn words(s: &str) -> String {
 }
 
 #[test]
+#[ignore = "requires the downloaded models"]
 fn recognizes_both_vieneu_voices_and_flushes_stream() {
     check_voices("cpu", "none");
 }
@@ -188,6 +189,7 @@ fn check_voices(device: &str, offload: &str) {
 }
 
 #[test]
+#[ignore = "requires the downloaded models"]
 fn rejects_partial_float() {
     let mut child = Command::new(env!("CARGO_BIN_EXE_clef-asr"))
         .args(["--stream", "16000"])
@@ -202,6 +204,7 @@ fn rejects_partial_float() {
 }
 
 #[test]
+#[ignore = "requires the downloaded models"]
 fn batch_reuses_models_and_recovers_after_missing_file() {
     enter();
     use std::io::{BufRead, BufReader};
@@ -237,6 +240,7 @@ fn batch_reuses_models_and_recovers_after_missing_file() {
 }
 
 #[test]
+#[ignore = "requires the downloaded models"]
 fn final_only_handles_silence_and_incomplete_pcm() {
     for n in [16000 * 4, 16000 * 4 + 1] {
         let mut child = Command::new(env!("CARGO_BIN_EXE_clef-asr"))

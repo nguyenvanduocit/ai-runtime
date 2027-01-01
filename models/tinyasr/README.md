@@ -236,7 +236,7 @@ Punctuation and word timestamps can vary across builds. For subtitles, check sen
 export RUSTFLAGS="-C target-cpu=native"
 export CARGO_BUILD_BUILD_DIR="$PWD/target/intermediate"
 cargo test --release --locked
-# Test Metal and ANE after running ./build-apple.sh
+# Test with the models, and Metal and ANE, after running ./build-apple.sh
 cargo test --release --locked -- --ignored
 cargo test --release --manifest-path vendor/tinyasr/Cargo.toml --features accelerate --lib
 ```
