@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 license = "MIT"
-description = "TinyASR: Vietnamese speech to text inside a Rust program on an M4 Mac"
+description = "TinyASR: Vietnamese speech to text inside a Rust program, on the CPU or an M4 Mac's GPU"
 
 [[bin]]
 name = "clef-asr"
@@ -21,6 +21,8 @@ lto = "thin"
 codegen-units = 1
 
 [features]
+# `accelerate` keeps features and token scores between decoding passes on every platform, and on Apple chips adds
+# Accelerate and the matrix unit (on Macs also Metal and Core ML).
 default = ["accelerate"]
 accelerate = ["tinyasr/accelerate"]
 

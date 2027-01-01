@@ -3,7 +3,7 @@ use super::{Lay, Path, Quant, path};
 use core::arch::aarch64::*;
 
 pub(crate) fn wide(raw: &[u8], scales: &[f32], n: usize, k: usize) -> Option<Quant> {
-    if path() != Path::Dot || n % 8 != 0 || k % 64 != 0 || k == 0 {
+    if path() != Path::Dot || !super::sme::available() || n % 8 != 0 || k % 64 != 0 || k == 0 {
         return None;
     }
     let len = n.checked_mul(k)?;
@@ -90,7 +90,7 @@ pub(crate) fn wide(raw: &[u8], scales: &[f32], n: usize, k: usize) -> Option<Qua
 
 #[test]
 fn packed_bytes_match_reference() {
-    if path() != Path::Dot {
+    if path() != Path::Dot || !super::sme::available() {
         return;
     }
     for (n, k) in [(8, 64), (16, 256), (400, 384), (512, 1536), (72, 128)] {

@@ -453,13 +453,16 @@ impl<'a> Tensors<'a> {
         let w = match data {
             // integer weights stay integer (int4 packed two per byte) when the groups tile the row in steps of 16
             Data::Int(q) if q.row == kk && q.group % 16 == 0 => {
-                #[cfg(all(feature = "accelerate", target_os = "macos", target_arch = "aarch64"))]
+                #[cfg(sme)]
                 if q.bits == 4 && q.group == 64
                     && let Some(packed) = crate::kernels::pack::wide(&q.raw, &q.scale, rows, kk)
                 {
                     return Ok(Linear { w: Weight::Int(packed), b });
                 }
-                Weight::Int(Quant::new(rows, kk, q.group, q.bits == 4, |j, p| q.code(j, p), |j, c| q.scale(j, c * q.group)))
+                let int4 = q.bits == 4;
+                Weight::Int(Quant::from_file(rows, kk, q.group, int4, &q.raw, &q.scale).unwrap_or_else(|| {
+                    Quant::new(rows, kk, q.group, int4, |j, p| q.code(j, p), |j, c| q.scale(j, c * q.group))
+                }))
             }
             data => Weight::F32(Packed::from_rows(&data.f32(&d), rows, kk)),
         };
@@ -2824,6 +2827,44 @@ mod tests {
         assert!(vad_thresholds(&map(&[("vad_on", "1.5")])).is_err());
         assert!(vad_thresholds(&map(&[("vad_on", "nan")])).is_err());
         assert!(vad_thresholds(&map(&[("vad_off", "bad")])).is_err());
+    }
+
+    /// A file that ends inside an integer tensor's weights or scales is refused, read from memory or from disk.
+    #[test]
+    fn truncated_integer_tensor() {
+        // TZF7: no settings, no text, one tensor "w" of 4 x 16 INT8 values in groups of 16 with f32 scales, no pieces.
+        let mut b = b"TZF7".to_vec();
+        b.extend_from_slice(&[0; 8]);
+        b.extend_from_slice(&1u32.to_le_bytes());
+        b.extend_from_slice(&1u16.to_le_bytes());
+        b.extend_from_slice(b"w");
+        b.extend_from_slice(&[1, 2]); // integer, two dimensions
+        b.extend_from_slice(&4u32.to_le_bytes());
+        b.extend_from_slice(&16u32.to_le_bytes());
+        b.push(8); // bits
+        b.extend_from_slice(&16u32.to_le_bytes()); // group
+        b.push(0); // f32 scales
+        b.resize(b.len().next_multiple_of(4), 0);
+        let weights = b.len();
+        b.resize(weights + 64, 1);
+        let scales = b.len();
+        assert_eq!(scales % 4, 0);
+        b.resize(scales + 16, 0);
+        let pieces = b.len();
+        b.extend_from_slice(&0u32.to_le_bytes());
+        assert!(Tensors::parse(&b).and_then(|mut t| t.take("w")).is_ok());
+
+        for end in [weights, weights + 1, weights + 63, scales + 1, pieces - 1] {
+            assert_eq!(Tensors::parse(&b[..end]).err(), Some(TRUNCATED), "memory, {end} bytes");
+            #[cfg(feature = "std")]
+            {
+                let path = std::env::temp_dir().join(std::format!("tinyasr-truncated-{}-{end}", std::process::id()));
+                std::fs::write(&path, &b[..end]).unwrap();
+                let got = std::fs::File::open(&path).map(|f| Tensors::parse_file(f).err());
+                std::fs::remove_file(&path).unwrap();
+                assert_eq!(got.unwrap(), Some(TRUNCATED), "disk, {end} bytes");
+            }
+        }
     }
 
     #[test]

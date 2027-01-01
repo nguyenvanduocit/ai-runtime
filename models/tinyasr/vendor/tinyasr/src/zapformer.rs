@@ -471,6 +471,27 @@ impl ZapConv {
     }
 }
 
+/// Adds the position scores to the attention scores of one head (t x t), masks what a chunked row may not see and takes
+/// the softmax of each row. The position scores are `ph` (t x pd) times `rwb_h` (pd x 2t-1), of which row i reads lags
+/// t-1-i .. 2t-1-i, so only those are computed.
+fn position_rows(scores: &mut [f32], ph: &[f32], rwb_h: &[f32], t: usize, chunk_s: usize, left_chunks: usize) {
+    let (pd, n_lags) = (rwb_h.len() / (2 * t - 1), 2 * t - 1);
+    for i in 0..t {
+        let srow = &mut scores[i * t..(i + 1) * t];
+        let (lo_j, hi_j) = if chunk_s > 0 {
+            let tc = i / chunk_s;
+            let lo_c = tc.saturating_sub(left_chunks);
+            (lo_c * chunk_s, ((tc + 1) * chunk_s).min(t))
+        } else {
+            (0, t)
+        };
+        crate::kernels::add_window(&mut srow[lo_j..hi_j], &ph[i * pd..(i + 1) * pd], &rwb_h[t - 1 - i + lo_j..], n_lags);
+        srow[..lo_j].fill(-1000.0);
+        srow[hi_j..].fill(-1000.0);
+        crate::kernels::softmax_inplace(srow);
+    }
+}
+
 struct ZapAttn {
     in_norm: RmsNorm,
     qkp_in_proj: Linear,
@@ -578,40 +599,15 @@ impl ZapAttn {
             // scores = (qh * k_scale) @ kh^T: (t x t)
             let mut scores = gemm_attn_qk(&qh, t, &qkp, t, qd, qkp_dim, qdim + hi * qd);
 
-            // pos_all = ph @ rwb_h: ph is (t x pd), rwb_h is (pd x n_lags)
             let rwb_h = &rwb[hi * pd * n_lags..(hi + 1) * pd * n_lags];
-            let rwb_p = Packed::from_cols(rwb_h, pd, n_lags);
-            let pos_all = gemm(&ph, t, &rwb_p, None);
-
-            // Add strided pos_scores, apply chunk mask if streaming, softmax each row
-            for i in 0..t {
-                let srow = &mut scores[i * t..(i + 1) * t];
-                let prow = &pos_all[i * n_lags + (t - 1 - i)..i * n_lags + (t - 1 - i) + t];
-                let (lo_j, hi_j) = if chunk_s > 0 {
-                    let tc = i / chunk_s;
-                    let lo_c = tc.saturating_sub(left_chunks);
-                    (lo_c * chunk_s, ((tc + 1) * chunk_s).min(t))
-                } else {
-                    (0, t)
-                };
-                if lo_j == 0 && hi_j == t {
-                    for j in 0..t {
-                        srow[j] += prow[j];
-                    }
-                } else {
-                    for j in 0..t {
-                        srow[j] = if j < lo_j || j >= hi_j { -1000.0 } else { srow[j] + prow[j] };
-                    }
-                }
-                crate::kernels::softmax_inplace(srow);
-            }
+            position_rows(&mut scores, &ph, rwb_h, t, chunk_s, left_chunks);
 
             // out_h = scores (t x t) @ vh (t x vd)
             let oh = gemm_attn_wv(&scores, t, t, &v_all, vd, vdim, hi * vd);
             out_h.copy_from_slice(&oh);
             give(oh);
 
-            [qh, ph, scores, pos_all].into_iter().for_each(give);
+            [qh, ph, scores].into_iter().for_each(give);
         });
 
         for hi in 0..h {
@@ -914,5 +910,44 @@ impl ZapEncoder {
         e.truncate(t_out * enc_dim);
         self.out_norm.apply(&mut e, enc_dim);
         (e, t_out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whole rows of scores are those of the full product of positions and lags, then the mask, then the softmax.
+    #[test]
+    fn position_rows_same_as_dense() {
+        let mut seed = 7u32;
+        let mut noise = move |n: usize| -> Vec<f32> {
+            (0..n)
+                .map(|_| {
+                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    (seed >> 8) as f32 / (1 << 23) as f32 - 1.0
+                })
+                .collect()
+        };
+        let pd = 4;
+        // Full context, no left context, some left context, a partial last chunk.
+        for (t, chunk, left) in [(1, 0, 0), (40, 0, 0), (48, 16, 0), (48, 8, 2), (53, 16, 1), (53, 16, 0), (700, 16, 4)] {
+            let lags = 2 * t - 1;
+            let (ph, rwb_h, scores) = (noise(t * pd), noise(pd * lags), noise(t * t));
+            let all = gemm(&ph, t, &Packed::from_strided_cols(&rwb_h, pd, lags, lags, 0), None);
+            let mut want = scores.clone();
+            for (i, row) in want.chunks_mut(t).enumerate() {
+                for (j, s) in row.iter_mut().enumerate() {
+                    let seen = chunk == 0 || (j / chunk <= i / chunk && i / chunk - j / chunk <= left);
+                    *s = if seen { *s + all[i * lags + t - 1 - i + j] } else { -1000.0 };
+                }
+                crate::kernels::softmax_inplace(row);
+            }
+            let mut got = scores;
+            position_rows(&mut got, &ph, &rwb_h, t, chunk, left);
+            for (j, (g, w)) in got.iter().zip(&want).enumerate() {
+                assert_eq!(g.to_bits(), w.to_bits(), "t {t} chunk {chunk} left {left} row {} col {}", j / t, j % t);
+            }
+        }
     }
 }
