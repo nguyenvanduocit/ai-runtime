@@ -1,18 +1,20 @@
-//! The model's vision tower on the GPU (patch embedding, ViT blocks with 2D RoPE, patch merger),
+//! The model's vision tower (patch embedding, ViT blocks with 2D RoPE, patch merger),
 //! image decoding and resizing through the platform decoder, and the positions images take in a prompt.
 
 use crate::Checkpoint;
-#[cfg(windows)]
+#[cfg(backend = "cpu")]
+mod cpu;
+#[cfg(backend = "cuda")]
 mod cuda;
-#[cfg(not(windows))]
+#[cfg(backend = "metal")]
 use crate::metal_error;
 use half::bf16;
 use std::collections::VecDeque;
-#[cfg(not(windows))]
+#[cfg(backend = "metal")]
 use std::ffi::c_char;
 use std::sync::Arc;
 
-#[cfg(not(windows))]
+#[cfg(backend = "metal")]
 const VISION_SHADER: &str = concat!(include_str!("../native/metal/vision.metal"), "\0");
 
 // `vision_config` in the model's config.json, and its processor_config.json.
@@ -91,7 +93,7 @@ struct VisionEncodeDesc {
     merger_fc2_b: VisionTensor,
 }
 
-#[cfg(not(windows))]
+#[cfg(backend = "metal")]
 unsafe extern "C" {
     fn clef_decode_image(
         bytes: *const u8,
@@ -179,9 +181,16 @@ fn smart_resize(height: u32, width: u32) -> Result<(u32, u32), String> {
     Ok((h_bar as u32, w_bar as u32))
 }
 
+/// Tokens an image file will take, from its header.
+pub(crate) fn tokens(bytes: &[u8]) -> Result<usize, String> {
+    let (_, width, height) = decode_and_resize_rgb(bytes, 0, 0)?;
+    let (height, width) = smart_resize(height, width)?;
+    Ok((height / FACTOR) as usize * (width / FACTOR) as usize)
+}
+
 /// The source size of an encoded image and, unless the target is `0 x 0`, its RGB8 pixels at
 /// that size.
-#[cfg(not(windows))]
+#[cfg(backend = "metal")]
 fn decode_and_resize_rgb(
     bytes: &[u8],
     target_w: u32,
@@ -362,7 +371,9 @@ impl Prepared {
         }
         let pos_table = c
             .bf16("vision_tower.pos_embed.weight", &[GRID * GRID, HIDDEN])?
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|b| bf16::from_le_bytes([b[0], b[1]]).to_f32())
             .collect();
         Ok(Self { patch_w, pos_table })
@@ -378,6 +389,11 @@ pub struct VisionEncoder {
 }
 
 impl VisionEncoder {
+    /// Drop the encoded images.
+    pub fn forget(&mut self) {
+        self.cache.clear();
+    }
+
     /// Encode an image file (PNG/JPEG/WebP/HEIC/etc.); `start` of the result is left at 0.
     /// An image seen recently is not encoded again.
     pub fn encode(&mut self, c: &Checkpoint, raw_bytes: &[u8]) -> Result<ImageSpan, String> {
@@ -434,7 +450,7 @@ impl VisionEncoder {
 
         // 2. Patchify, each patch [C=3, T=2, pH, pW], scaled from 0..255 to -1..1 (mean and std 0.5)
         let mut patches = vec![0.0f32; seq_len * PATCH_DIM];
-        for (&(ph, pw), dst) in order.iter().zip(patches.chunks_exact_mut(PATCH_DIM)) {
+        for (&(ph, pw), dst) in order.iter().zip(patches.as_chunks_mut::<PATCH_DIM>().0) {
             let mut off = 0usize;
             for ch in 0..CHANNELS {
                 for _t in 0..FRAMES {
@@ -548,11 +564,15 @@ impl VisionEncoder {
 
         let mut out_embeds = vec![0.0f32; merged_h * merged_w * OUT_HIDDEN];
         // SAFETY: the descriptor borrows the mapped weights and local inputs for this call.
-        #[cfg(windows)]
+        #[cfg(backend = "cpu")]
+        unsafe {
+            cpu::encode_gpu(c.gpu()?, &desc, &mut out_embeds)?
+        };
+        #[cfg(backend = "cuda")]
         unsafe {
             cuda::encode_gpu(c.gpu()?, &desc, &mut out_embeds)?
         };
-        #[cfg(not(windows))]
+        #[cfg(backend = "metal")]
         unsafe {
             encode_gpu(&desc, &mut out_embeds)?
         };
@@ -568,10 +588,7 @@ impl VisionEncoder {
     }
 }
 
-#[cfg(windows)]
-use cuda::decode_and_resize_rgb;
-
-#[cfg(not(windows))]
+#[cfg(backend = "metal")]
 unsafe fn encode_gpu(desc: &VisionEncodeDesc, out_embeds: &mut [f32]) -> Result<(), String> {
     let mut err = [0u8; 4096];
     // SAFETY: the descriptor points at buffers and mapped weights that outlive the call,
@@ -591,6 +608,90 @@ unsafe fn encode_gpu(desc: &VisionEncodeDesc, out_embeds: &mut [f32]) -> Result<
     Ok(())
 }
 
+/// The most that one buffer of a decoded picture may take, which is the limit `image` sets when
+/// it decodes by itself.
+#[cfg(not(backend = "metal"))]
+const MAX_DECODED: u64 = 512 << 20;
+
+/// The source size of an encoded image and, unless the target is `0 x 0`, its RGB8 pixels at
+/// that size. Colors are sRGB and transparency is laid over white, as on a Mac.
+#[cfg(not(backend = "metal"))]
+fn decode_and_resize_rgb(
+    bytes: &[u8],
+    target_w: u32,
+    target_h: u32,
+) -> Result<(Vec<u8>, u32, u32), String> {
+    use image::ImageDecoder;
+    let reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|e| e.to_string())?;
+    let mut decoder = reader.into_decoder().map_err(|e| e.to_string())?;
+    let (width, height) = decoder.dimensions();
+    if width == 0 || height == 0 {
+        return Err("invalid image dimensions".into());
+    }
+    // `from_decoder` takes what the header asks for, and the pictures are made RGBA below.
+    let rgba = u64::from(width)
+        .checked_mul(u64::from(height))
+        .and_then(|pixels| pixels.checked_mul(4));
+    if decoder.total_bytes() > MAX_DECODED || rgba.is_none_or(|bytes| bytes > MAX_DECODED) {
+        return Err(format!("image of {width}x{height} is too large to decode"));
+    }
+    if target_w == 0 || target_h == 0 {
+        return Ok((Vec::new(), width, height));
+    }
+    // A picture whose profile cannot be read is taken as sRGB.
+    let profile = decoder.icc_profile().ok().flatten();
+    let mut pixels = image::DynamicImage::from_decoder(decoder)
+        .map_err(|e| e.to_string())?
+        .into_rgba8();
+    if let Some(converted) = profile.and_then(|profile| to_srgb(&profile, &pixels)) {
+        pixels.copy_from_slice(&converted);
+    }
+    let rgb: Vec<u8> = pixels
+        .pixels()
+        .flat_map(|p| {
+            let [r, g, b, a] = p.0.map(u32::from);
+            [r, g, b].map(|c| ((c * a + 255 * (255 - a) + 127) / 255) as u8)
+        })
+        .collect();
+    let rgb = image::RgbImage::from_raw(width, height, rgb).ok_or("image of the wrong size")?;
+    let resized = if (width, height) == (target_w, target_h) {
+        rgb
+    } else {
+        // The bicubic filter of the model's own image processor.
+        image::imageops::resize(
+            &rgb,
+            target_w,
+            target_h,
+            image::imageops::FilterType::CatmullRom,
+        )
+    };
+    Ok((resized.into_raw(), width, height))
+}
+
+/// RGBA pixels of the color space `profile` in sRGB, if it is one of red, green and blue.
+/// Profiles of other color spaces, grayscale ones included, are read as sRGB.
+#[cfg(not(backend = "metal"))]
+fn to_srgb(profile: &[u8], pixels: &[u8]) -> Option<Vec<u8>> {
+    use moxcms::{ColorProfile, DataColorSpace, Layout, TransformOptions};
+    let profile = ColorProfile::new_from_slice(profile).ok()?;
+    if profile.color_space != DataColorSpace::Rgb {
+        return None;
+    }
+    let transform = profile
+        .create_transform_8bit(
+            Layout::Rgba,
+            &ColorProfile::new_srgb(),
+            Layout::Rgba,
+            TransformOptions::default(),
+        )
+        .ok()?;
+    let mut converted = vec![0; pixels.len()];
+    transform.transform(pixels, &mut converted).ok()?;
+    Some(converted)
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -607,6 +708,69 @@ pub(crate) mod tests {
         let (h, w) = smart_resize(4000, 3000).unwrap();
         assert!(h % 32 == 0 && w % 32 == 0 && (h as usize) * (w as usize) <= MAX_PIXELS);
         assert!(smart_resize(32, 8000).is_err());
+    }
+
+    /// An image of 4 x 4 tokens with made-up states.
+    #[cfg(backend = "cpu")]
+    pub(crate) fn filled_image(start: usize, state: impl Fn(usize) -> f32) -> ImageSpan {
+        ImageSpan {
+            embeds: Arc::new((0..16 * OUT_HIDDEN).map(state).collect()),
+            ..image(start)
+        }
+    }
+
+    /// A PNG file that says it is `width` x `height` pixels of RGBA and holds next to nothing.
+    #[cfg(not(backend = "metal"))]
+    pub(crate) fn png_claiming(width: u32, height: u32) -> Vec<u8> {
+        fn crc(bytes: &[u8]) -> u32 {
+            !bytes.iter().fold(!0u32, |crc, &b| {
+                (0..8).fold(crc ^ u32::from(b), |c, _| {
+                    (c >> 1) ^ (0xedb8_8320 & (c & 1).wrapping_neg())
+                })
+            })
+        }
+        fn chunk(file: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+            file.extend((data.len() as u32).to_be_bytes());
+            let body = [kind.as_slice(), data].concat();
+            file.extend_from_slice(&body);
+            file.extend(crc(&body).to_be_bytes());
+        }
+        let mut file = b"\x89PNG\r\n\x1a\n".to_vec();
+        let mut header = [width.to_be_bytes(), height.to_be_bytes()].concat();
+        header.extend([8, 6, 0, 0, 0]);
+        chunk(&mut file, b"IHDR", &header);
+        chunk(
+            &mut file,
+            b"IDAT",
+            &[0x78, 1, 1, 0, 0, 0xff, 0xff, 0, 0, 0, 1],
+        );
+        chunk(&mut file, b"IEND", &[]);
+        file
+    }
+
+    /// The size is read from the header and refused before memory for the pixels is taken.
+    #[cfg(not(backend = "metal"))]
+    #[test]
+    fn a_picture_too_large_to_decode_is_refused() {
+        for (width, height) in [(20_000, 20_000), (12_000, 12_000), (1 << 20, 1 << 20)] {
+            let file = png_claiming(width, height);
+            for target in [0, 32] {
+                let refused = decode_and_resize_rgb(&file, target, target)
+                    .expect_err(&format!("{width}x{height}"));
+                assert!(refused.contains("too large"), "{refused}");
+            }
+        }
+        // The same file at a size that fits is read up to its missing pixels.
+        let sized = decode_and_resize_rgb(&png_claiming(64, 32), 0, 0).unwrap();
+        assert_eq!((sized.1, sized.2), (64, 32));
+    }
+
+    #[test]
+    fn forgetting_drops_the_encoded_pictures() {
+        let mut vision = VisionEncoder::default();
+        vision.cache.push_back(image(0));
+        vision.forget();
+        assert!(vision.cache.is_empty());
     }
 
     /// A 4 x 4 token image at `start`; the features are not looked at.
@@ -635,6 +799,29 @@ pub(crate) mod tests {
         assert_eq!(mm.mrope_positions[23], [11, 11, 11]);
         assert_eq!(mm.rope_delta, 12 - 24);
         assert_eq!(mm.mrope_at(24), [12, 12, 12]);
+    }
+
+    #[cfg(not(backend = "metal"))]
+    #[test]
+    fn decoder_converts_profiles_and_lays_transparency_over_white() {
+        use image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
+        let png = |pixel: [u8; 4], profile: Option<Vec<u8>>| {
+            let mut file = Vec::new();
+            let mut encoder = PngEncoder::new(&mut file);
+            if let Some(profile) = profile {
+                encoder.set_icc_profile(profile).unwrap();
+            }
+            encoder
+                .write_image(&pixel, 1, 1, ExtendedColorType::Rgba8)
+                .unwrap();
+            decode_and_resize_rgb(&file, 1, 1).unwrap().0
+        };
+        assert_eq!(png([0, 0, 0, 0], None), [255, 255, 255]);
+        assert_eq!(png([200, 100, 0, 255], None), [200, 100, 0]);
+        // A muted red of Display P3 is a stronger one in sRGB.
+        let p3 = moxcms::ColorProfile::new_display_p3().encode().unwrap();
+        let [r, g, b] = png([200, 100, 100, 255], Some(p3)).try_into().unwrap();
+        assert!(r > 210 && g < 97 && b < 100, "{r} {g} {b}");
     }
 
     #[test]
@@ -762,11 +949,15 @@ pub(crate) mod tests {
             merger_fc2_b: vt(&m2b),
         };
         let mut gpu_out = vec![0.0f32; out_toks * out_hidden];
-        #[cfg(windows)]
+        #[cfg(backend = "cpu")]
+        unsafe {
+            cpu::encode_gpu(&crate::gpu::Device::new().unwrap(), &desc, &mut gpu_out).unwrap()
+        };
+        #[cfg(backend = "cuda")]
         unsafe {
             cuda::encode_gpu(&crate::gpu::Device::new().unwrap(), &desc, &mut gpu_out).unwrap()
         };
-        #[cfg(not(windows))]
+        #[cfg(backend = "metal")]
         unsafe {
             encode_gpu(&desc, &mut gpu_out).unwrap()
         };
@@ -860,6 +1051,8 @@ pub(crate) mod tests {
         let cpu_out = mm(&m1, merge_dim, &m2w.1, &m2b.1);
 
         assert_eq!(cpu_out.len(), gpu_out.len());
+        // `f32::max` below would pass over a NaN.
+        assert!(gpu_out.iter().chain(&cpu_out).all(|v| v.is_finite()));
         let max_err = gpu_out
             .iter()
             .zip(&cpu_out)

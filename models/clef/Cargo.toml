@@ -2,10 +2,16 @@
 name = "clef"
 version = "0.2.0"
 edition = "2024"
-rust-version = "1.87"
+rust-version = "1.89"
 license = "MIT"
-description = "Personal Clef decision engine for Apple M4 and later and NVIDIA CUDA"
+description = "Personal Clef decision engine for Apple M4 and later, NVIDIA CUDA and CPUs"
 publish = false
+
+[features]
+# On Windows, run on an NVIDIA GPU instead of the CPU. Building needs the CUDA toolkit.
+cuda = ["dep:cuda-core"]
+# On a Mac, run on the CPU instead of the GPU, for development and comparison.
+cpu = ["dep:image", "dep:moxcms"]
 
 [dependencies]
 half = "2.7"
@@ -15,6 +21,15 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokenizers = { version = "0.23", default-features = false, features = ["fancy-regex"] }
 
-[target.'cfg(windows)'.dependencies]
+# Images are decoded by the platform on a Mac with Metal.
+[target.'cfg(target_os = "macos")'.dependencies]
+image = { version = "0.25.8", default-features = false, features = ["png", "jpeg", "webp"], optional = true }
+moxcms = { version = "0.7", optional = true }
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
 image = { version = "0.25.8", default-features = false, features = ["png", "jpeg", "webp"] }
-cuda-core = { git = "https://github.com/NVIDIA/cuda-rust.git", rev = "bf327fe521ac842f74e8539505a279bd4593f1cb" }
+# Pictures carry color profiles that the decoder above leaves alone.
+moxcms = "0.7"
+
+[target.'cfg(windows)'.dependencies]
+cuda-core = { git = "https://github.com/NVIDIA/cuda-rust.git", rev = "bf327fe521ac842f74e8539505a279bd4593f1cb", optional = true }

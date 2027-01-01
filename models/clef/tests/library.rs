@@ -7,7 +7,7 @@ const RED_PIXEL: &str =
 const RED_PIXEL_FILE: &[u8] = include_bytes!("red.png");
 
 #[test]
-#[ignore = "requires the local model and a supported GPU"]
+#[ignore = "requires the local model"]
 fn one_engine_answers_typed_and_json_requests_from_several_threads() {
     assert!(matches!(
         Clef::open("no/such/folder"),
