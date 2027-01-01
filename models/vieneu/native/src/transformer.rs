@@ -1,4 +1,5 @@
-use crate::math::{Attention, Cache, Linear, Quant, Weights, add, ensure, norm, rotate};
+use crate::math::{Attention, Cache, Compute, Linear, Quant, Weights, add, ensure, norm, rotate};
+#[cfg_attr(not(vn_metal), path = "transformer/no_graph.rs")]
 mod prefill;
 pub const H: usize = 768;
 pub const VERIFY: usize = 4;
@@ -38,7 +39,7 @@ impl<'a> Block<'a> {
             cache: Cache::default(),
         }
     }
-    fn forward(&mut self, x: &mut [f32], s: &mut Scratch, verify: bool) {
+    fn forward(&mut self, cx: &Compute, x: &mut [f32], s: &mut Scratch, verify: bool) {
         let d = self.qn.len();
         let kv = if d == 64 { 256 } else { H };
         let Scratch {
@@ -50,32 +51,28 @@ impl<'a> Block<'a> {
         } = s;
         temp.clear();
         temp.extend_from_slice(x);
-        norm(temp, self.pre, None);
-        self.qkv.run(temp, projected, quant, verify);
+        norm(cx, temp, self.pre, None);
+        self.qkv.run(cx, temp, projected, quant, verify);
         attn.split(projected, H, kv);
-        norm(&mut attn.q, self.qn, None);
-        norm(&mut attn.k, self.kn, None);
+        norm(cx, &mut attn.q, self.qn, None);
+        norm(cx, &mut attn.k, self.kn, None);
         if d == 64 {
             rotate(&mut attn.q, self.cache.pos, H, false);
             rotate(&mut attn.k, self.cache.pos, kv, false);
         }
-        self.cache.attend(attn, [H, d, 2048], verify);
-        self.out.run(&attn.result, projected, quant, verify);
+        self.cache.attend(cx, attn, [H, d, 2048], verify);
+        self.out.run(cx, &attn.result, projected, quant, verify);
         add(x, projected);
         temp.copy_from_slice(x);
-        norm(temp, self.post, None);
-        self.gate.run(temp, projected, quant, verify);
+        norm(cx, temp, self.post, None);
+        self.gate.run(cx, temp, projected, quant, verify);
         let mid = self.gate.width() / 2;
         hidden.clear();
         for row in projected.chunks_exact(mid * 2) {
             let (gate, up) = row.split_at(mid);
-            hidden.extend(
-                gate.iter()
-                    .zip(up)
-                    .map(|(&g, &u)| g / (1. + (-g).exp()) * u),
-            );
+            cx.swiglu(gate, up, hidden);
         }
-        self.down.run(hidden, projected, quant, verify);
+        self.down.run(cx, hidden, projected, quant, verify);
         add(x, projected)
     }
 }
@@ -85,9 +82,10 @@ pub struct Transformer<'a> {
     slot: Option<&'a [f32]>,
     work: Scratch,
     graph: Option<prefill::Graph<'a>>,
+    cx: &'a Compute,
 }
 impl<'a> Transformer<'a> {
-    pub fn new(w: &'a Weights, acoustic: bool) -> Self {
+    pub fn new(w: &'a Weights, cx: &'a Compute, acoustic: bool) -> Self {
         let (blocks, last, slot) = if acoustic {
             (vec![Block::new(w, "a")], w.f("a.final"), Some(w.f("slot")))
         } else {
@@ -107,6 +105,7 @@ impl<'a> Transformer<'a> {
             } else {
                 prefill::Graph::new(w)
             },
+            cx,
         }
     }
     pub fn prepare(&mut self, prompt: usize, tokens: usize) {
@@ -124,7 +123,12 @@ impl<'a> Transformer<'a> {
         ensure(&mut w.projected, rows * (2 * mid).max(H + 2 * kv));
         ensure(&mut w.hidden, rows * mid);
         w.quant.reserve(rows, mid.max(H + kv));
-        w.attn.reserve(rows * H, (rows * rows).max(positions));
+        // The largest product of the attention is the history of one head.
+        // The largest rearranged operand of the attention: all rows of one head's query
+        // against its history, in the blocks of 32 rows that the matrix unit takes.
+        let product = (rows + 32) * positions.max(64);
+        w.attn
+            .reserve(rows * H, (rows * rows).max(positions), product);
     }
     // Generation only appends KV rows. The 1024-token sentence limit is
     // below the backbone window, so the full prompt is still at the front.
@@ -135,7 +139,7 @@ impl<'a> Transformer<'a> {
             ensure(&mut layer.cache.k, tokens * 256);
             ensure(&mut layer.cache.v, tokens * 256);
         }
-        self.work.attn.reserve(H, tokens);
+        self.work.attn.reserve(H, tokens, 33 * tokens.max(64));
     }
     pub fn rollback(&mut self, positions: usize) {
         assert!(self.slot.is_some());
@@ -154,17 +158,17 @@ impl<'a> Transformer<'a> {
             && let Some(graph) = &mut self.graph
             && graph.run(x, &mut self.blocks)
         {
-            norm(x, self.last, None);
+            norm(self.cx, x, self.last, None);
             return;
         }
         for block in &mut self.blocks {
-            block.forward(x, &mut self.work, verify);
+            block.forward(self.cx, x, &mut self.work, verify);
         }
-        norm(x, self.last, None);
+        norm(self.cx, x, self.last, None);
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, vn_metal))]
 mod tests {
     use super::*;
     use crate::math::{DEVICE_TEST, metal};
@@ -175,7 +179,7 @@ mod tests {
         let _device = DEVICE_TEST.lock().unwrap();
         assert!(metal());
         let w = Weights::open(crate::check::models()).unwrap();
-        let mut b = Transformer::new(&w, false);
+        let mut b = Transformer::new(&w, &Compute, false);
         // A failed graph must leave the CPU input and caches intact for retry.
         let mut invalid = vec![1.0; 16 * H];
         invalid[16 * H - 1] = f32::INFINITY;

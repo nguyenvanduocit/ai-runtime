@@ -20,6 +20,12 @@ if ./speak -v '__missing__' "$text" -o "$tmp/bad.wav"; then exit 1; fi
 test "$(cat "$tmp/bad.wav")" = test
 ./speak -v 'Hải Đăng' "$text" -o "$tmp/resident.wav"
 cmp "$tmp/once.wav" "$tmp/resident.wav"
+# A running process keeps its folder and threads. A command that names others does not use it.
+if ./speak --start --threads 2; then exit 1; fi
+if ./speak --start --models "$PWD/models"; then exit 1; fi
+./speak --start
+./speak --threads 2 -v 'Hải Đăng' "$text" -o "$tmp/own.wav"
+cmp "$tmp/once.wav" "$tmp/own.wav"
 ./speak --stdout-f32 -v 'Hải Đăng' -- "$text" > "$tmp/raw"
 python3 - "$tmp/once.wav" "$tmp/raw" <<'CHECK'
 from array import array
@@ -36,3 +42,8 @@ test "$(./speak --status)" = running
 ./speak --stop
 trap 'rm -rf "$tmp"' EXIT
 test "$(./speak --status)" = stopped
+# With a setting named, start reports success only for the process it started itself.
+trap './speak --stop; rm -rf "$tmp"' EXIT
+./speak --start --threads 2
+./speak --stop
+trap 'rm -rf "$tmp"' EXIT

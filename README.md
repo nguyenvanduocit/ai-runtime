@@ -2,7 +2,7 @@
 
 # AI Runtime
 
-Three AI models that run entirely on your own Mac: one speaks Vietnamese, one transcribes it and one answers questions about a text or an image. After setup, no text or audio leaves the machine.
+Three AI models that run entirely on your own computer or phone: one speaks Vietnamese, one transcribes it and one answers questions about a text or an image. After setup, no text or audio leaves the machine.
 
 ![On a Mac mini M4, a 5 s sentence takes 0.24 s instead of 0.61 s with the original ONNX engine. 36 recordings take 1.05 s on the CPU or 0.52 s in hybrid mode instead of 1.54 s with the original library. A question about a cached long text takes 1.22 s instead of 4.00 s.](docs/figures/overview.svg)
 
@@ -12,9 +12,9 @@ Three AI models that run entirely on your own Mac: one speaks Vietnamese, one tr
 | [**TinyASR**](models/tinyasr/) | Vietnamese speech to text with word times | First line 58 ms after launch. Over 200× faster than real time on a batch |
 | [**Clef**](models/clef/) | Yes/no, choice and score answers about text and images | 1.2 s for three new questions about a text it has already read |
 
-**Requirements:** a Mac with an **M4 chip or later** and macOS 26 or later. M1, M2 and M3 are not supported. Clef also runs on [Windows with an NVIDIA GPU](models/clef/README.md#windows-with-nvidia).
+**Requirements:** a Mac with an **M4 chip or later** and macOS 26 or later. M1, M2 and M3 are not supported. The engines also run on [the CPU of Linux, Windows, Android and iOS](#other-systems).
 
-[Quick start](#quick-start) · [Use it in a Rust app](#use-it-in-a-rust-app) · [Why it is fast](#why-it-is-fast) · [Command line and local API](docs/runtime.md) · [How it was measured](docs/README.md)
+[Quick start](#quick-start) · [Other systems](#other-systems) · [Use it in a Rust app](#use-it-in-a-rust-app) · [Why it is fast](#why-it-is-fast) · [Command line and local API](docs/runtime.md) · [How it was measured](docs/README.md)
 
 ## Quick start
 
@@ -38,6 +38,19 @@ just setup clef     # Downloads a 6.2 GB model
 ```
 
 The server listens on this Mac only and loads the model on the first request. `./air serve all` adds speech and transcription to the same address. The [runtime guide](docs/runtime.md) lists the HTTP routes and shows example requests.
+
+## Other systems
+
+Every engine also runs on the CPU alone, with the same model files and the same Rust interface. The program looks at the processor when it starts and takes the fastest instructions it has, so it needs no build flags.
+
+| System | VieNeu | TinyASR | Clef |
+|---|---|---|---|
+| Linux, x86-64 and arm64 | CPU | CPU | CPU |
+| Windows, x86-64 | CPU or [NVIDIA GPU](models/vieneu/README.md#windows-with-an-nvidia-gpu) | CPU or [NVIDIA GPU](models/tinyasr/README.md#windows-with-nvidia-cuda) | CPU or [NVIDIA GPU](models/clef/README.md#windows-with-nvidia) |
+| Android, arm64 | CPU | CPU | Builds, but needs about 6 GB of memory |
+| iPhone | CPU | CPU | Builds, but needs about 6 GB of memory |
+
+Speed, accuracy and what was not tested on each system: [VieNeu](models/vieneu/README.md#linux-windows-android-and-ios-cpu-only) · [TinyASR](models/tinyasr/README.md#iphone-android-linux-and-windows-on-the-cpu) · [Clef](models/clef/README.md#cpu)
 
 ## Use it in a Rust app
 
@@ -105,7 +118,7 @@ The [embedding guide](docs/embedding.md) covers the model files, live audio, thr
 
 ## What the numbers do not show
 
-- They come from one Mac mini M4 with 16 GiB of memory. Other M4 Macs will differ.
+- They come from one Mac mini M4 with 16 GiB of memory. Other M4 Macs will differ. Other systems are slower and have [their own numbers](#other-systems).
 - The transcription tests use two recordings made with VieNeu. They measure speed, not accuracy on real voices or in noise.
 - The Clef figures compare a new text with a cached one on the same engine, not with another engine.
 - "Original" means VieNeu's own Python and ONNX engine, and the unmodified TinyASR library with four threads.

@@ -3,8 +3,9 @@
 
 use std::sync::Arc;
 
-#[cfg_attr(windows, path = "clef_gpu/cuda.rs")]
-#[cfg_attr(not(windows), path = "clef_gpu/metal.rs")]
+#[cfg_attr(backend = "cuda", path = "clef_gpu/cuda.rs")]
+#[cfg_attr(backend = "metal", path = "clef_gpu/metal.rs")]
+#[cfg_attr(backend = "cpu", path = "clef_gpu/cpu.rs")]
 mod backend;
 use backend::Handle;
 pub(crate) use backend::{Gpu, Run};
@@ -457,7 +458,7 @@ mod tests {
         }
     }
 
-    #[cfg(windows)]
+    #[cfg(backend = "cuda")]
     #[test]
     fn streaming_attention_matches_separate_heads() {
         let gpu = Gpu::new().unwrap();

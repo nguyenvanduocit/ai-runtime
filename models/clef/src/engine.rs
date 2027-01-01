@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use tokenizers::Tokenizer;
 
 use crate::clef::{self, JointHead};
+use crate::qwen35::Qwen35;
 use crate::vision::{self, PromptMultimodal, VisionEncoder};
 use crate::{Checkpoint, Error, Reply, Request};
 
@@ -42,6 +43,24 @@ impl Drop for Opened {
     }
 }
 
+/// No machine the CPU engine runs on has use for more.
+pub(crate) const MAX_THREADS: usize = 256;
+
+/// How to run the model.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Options {
+    threads: Option<usize>,
+}
+
+impl Options {
+    /// Threads of the CPU engine, instead of one for each core, from 1 to 256. A GPU engine
+    /// ignores it.
+    pub fn threads(mut self, threads: usize) -> Self {
+        self.threads = Some(threads.clamp(1, MAX_THREADS));
+        self
+    }
+}
+
 /// The loaded model. Clones share it, also from several threads. It is freed with the last clone.
 #[derive(Clone)]
 pub struct Clef(Arc<Worker>);
@@ -62,7 +81,14 @@ impl Drop for Worker {
 
 impl Clef {
     /// Loads the model from the folder with the checkpoint. A program has one open at a time.
+    /// The files must not be changed or cut short while the model is open: weights are read from
+    /// them in place.
     pub fn open(models: impl AsRef<Path>) -> Result<Self, Error> {
+        Self::open_with(models, Options::default())
+    }
+
+    /// As [`Self::open`], with options.
+    pub fn open_with(models: impl AsRef<Path>, options: Options) -> Result<Self, Error> {
         #[cfg(target_os = "macos")]
         if !crate::supported() {
             return Err(Error::Engine(
@@ -70,6 +96,10 @@ impl Clef {
             ));
         }
         let opened = Opened::claim()?;
+        #[cfg(backend = "cpu")]
+        crate::cpu::set_threads(options.threads);
+        #[cfg(not(backend = "cpu"))]
+        let _ = options.threads;
         let dir = models.as_ref().to_owned();
         let (jobs, inbox) = mpsc::channel();
         let (ready, loaded) = mpsc::channel();
@@ -120,6 +150,22 @@ impl Clef {
     }
 }
 
+/// Refuse pictures that alone need more tokens than a request may have, before they are encoded.
+fn check_image_tokens(images: &[Vec<u8>]) -> Result<(), String> {
+    let mut total = 0;
+    for image in images {
+        // With the tokens that open and close a picture.
+        total += vision::tokens(image)? + 2;
+        if total > clef::MAX_LENGTH {
+            let most = clef::MAX_LENGTH;
+            return Err(format!(
+                "the pictures alone need more than the maximum of {most} tokens"
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn answer<'a>(
     head: &JointHead,
     model: &'a Checkpoint,
@@ -134,6 +180,7 @@ fn answer<'a>(
             Input::Json(body) => clef::Request::parse(body)?,
             Input::Typed(request) => request.prepare()?,
         };
+        check_image_tokens(&request.images)?;
         let (mut media, mut spans) = (Vec::new(), Vec::new());
         for image in &request.images {
             let mut span = vision.encode(model, image)?;
@@ -172,8 +219,11 @@ fn engine(dir: &Path, ready: &mpsc::Sender<Result<(), String>>, jobs: mpsc::Rece
         let head = JointHead::load(dir)?;
         // SAFETY: the model files are not modified while the engine runs.
         let model = unsafe { Checkpoint::open(dir) }?;
-        #[cfg(not(windows))]
+        Qwen35::check(&model, head.hidden_size)?;
+        #[cfg(backend = "metal")]
         model.load_projections()?;
+        #[cfg(backend = "cpu")]
+        model.prefetch();
         let tokenizer = Tokenizer::from_file(dir.join("tokenizer.json"))
             .map_err(|e| format!("tokenizer: {e}"))?;
         Ok::<_, String>((head, model, tokenizer))
@@ -216,8 +266,31 @@ fn engine(dir: &Path, ready: &mpsc::Sender<Result<(), String>>, jobs: mpsc::Rece
             Job::Forget(reply) => {
                 memo = None;
                 last = None;
+                vision.forget();
                 let _ = reply.send(());
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_thread_count_no_machine_has_is_cut() {
+        assert_eq!(Options::default().threads(0).threads, Some(1));
+        assert_eq!(Options::default().threads(12).threads, Some(12));
+        assert_eq!(Options::default().threads(usize::MAX).threads, Some(256));
+    }
+
+    #[cfg(not(backend = "metal"))]
+    #[test]
+    fn pictures_with_too_many_tokens_are_refused_unread() {
+        // 4096 tokens each, and no pixels to decode.
+        let picture = crate::vision::tests::png_claiming(2048, 2048);
+        check_image_tokens(&vec![picture.clone(); 3]).unwrap();
+        let refused = check_image_tokens(&vec![picture; 4]).unwrap_err();
+        assert!(refused.contains("16384"), "{refused}");
     }
 }

@@ -2,11 +2,31 @@ use std::path::PathBuf;
 use std::process::Command;
 
 fn main() {
-    match std::env::var("TARGET").unwrap().as_str() {
-        "x86_64-pc-windows-msvc" => return cuda(),
-        "aarch64-apple-darwin" => (),
-        _ => panic!("Clef needs a Mac with an M4 chip or later, or Windows x64 with NVIDIA CUDA"),
+    // The one place that picks the backend. The code asks `cfg(backend = "...")`.
+    println!("cargo::rustc-check-cfg=cfg(backend, values(\"metal\", \"cuda\", \"cpu\"))");
+    let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap();
+    let arch = std::env::var("CARGO_CFG_TARGET_ARCH").unwrap();
+    let feature = |name: &str| std::env::var_os(format!("CARGO_FEATURE_{name}")).is_some();
+    if os == "macos" {
+        assert!(
+            arch == "aarch64",
+            "Clef needs a Mac with an M4 chip or later"
+        );
     }
+    let backend = match os.as_str() {
+        "macos" if !feature("CPU") => "metal",
+        "windows" if feature("CUDA") => "cuda",
+        _ => "cpu",
+    };
+    println!("cargo::rustc-cfg=backend=\"{backend}\"");
+    match backend {
+        "metal" => metal(),
+        "cuda" => cuda(),
+        _ => (),
+    }
+}
+
+fn metal() {
     let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
     let mut ar = Command::new("ar");
     ar.arg("rcs").arg(out.join("libclef_metal.a"));

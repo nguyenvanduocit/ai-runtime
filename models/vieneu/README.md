@@ -1,6 +1,6 @@
 # VieNeu: Vietnamese text to speech
 
-VieNeu v3 Turbo turns Vietnamese text into 48 kHz speech with 25 built-in voices. It runs offline on a Mac with an **M4 chip or later**.
+VieNeu v3 Turbo turns Vietnamese text into 48 kHz speech with 25 built-in voices. It runs offline on a Mac with an **M4 chip or later**, and [on the processor alone](#linux-windows-android-and-ios-cpu-only) on Linux, Windows, Android and iOS.
 
 ![Time to generate a whole clip. Short: 213 ms with the original ONNX engine, 110 ms with the earlier Rust build, 89 ms now. Medium: 611, 306 and 238 ms. Long: 1053, 566 and 433 ms.](../../docs/figures/tts.svg)
 
@@ -13,7 +13,7 @@ VieNeu v3 Turbo turns Vietnamese text into 48 kHz speech with 25 built-in voices
 
 Medians on a Mac mini M4 at commit `9ae8759`. Peak memory was 299 MiB against 897 MiB for ONNX. [Full report](benchmarks/m4-sme/)
 
-[Quick start](#quick-start) · [In a Rust app](#in-a-rust-app) · [Installation](#installation) · [First-block latency](#first-block-latency) · [How it works](#how-inference-runs-on-m4) · [Where the time goes](#where-the-time-goes) · [Tests](#tests)
+[Quick start](#quick-start) · [In a Rust app](#in-a-rust-app) · [Installation](#installation) · [Other systems](#linux-windows-android-and-ios-cpu-only) · [First-block latency](#first-block-latency) · [How it works](#how-inference-runs-on-m4) · [Where the time goes](#where-the-time-goes) · [Tests](#tests)
 
 ## Quick start
 
@@ -40,7 +40,7 @@ Without a resident process, each command loads the model and exits when done. Fo
 ./speak --stop
 ```
 
-`--start` loads the model into a shared process that handles requests sequentially over a Unix socket in the private `.runtime` directory. It does not start automatically at boot. Use `--serve` to run in the foreground and see errors. After updating code or weights, reload with `./speak --stop && ./speak --start`.
+`--start` loads the model into a shared process that handles requests sequentially over a Unix socket in the private `.runtime` directory. It does not start automatically at boot. A command with `--models` or `--threads` loads its own engine instead of using the process, and `--start` with either is an error while one runs. Use `--serve` to run in the foreground and see errors. After updating code or weights, reload with `./speak --stop && ./speak --start`.
 
 ### Pipe speech into TinyASR
 
@@ -48,7 +48,7 @@ Run `./speak --stdout-f32 "Chào bạn, hôm nay bạn thế nào?" | ../tinyasr
 
 ## Installation
 
-Use a Mac with an M4 chip or later, Xcode Command Line Tools, a Rust toolchain supporting edition 2024 and `File::try_lock`, uv and curl. Run `./setup.sh`. If you already have the Python environment and original weights, you can run `./setup-native.sh` separately.
+For the Mac engine, use a Mac with an M4 chip or later, Xcode Command Line Tools, a Rust toolchain supporting edition 2024 and `File::try_lock`, uv and curl. Run `./setup.sh`. If you already have the Python environment and original weights, you can run `./setup-native.sh` separately.
 
 Initial setup requires internet access. `models.json` pins SHA-256 checksums for [VieNeu-TTS v3 Turbo](https://huggingface.co/pnnbao-ump/VieNeu-TTS-v3-Turbo) and [MOSS Nano](https://huggingface.co/OpenMOSS-Team/MOSS-Audio-Tokenizer-Nano-ONNX). Cargo builds the Rust version of [SEA-G2P](https://github.com/pnnbao97/sea-g2p) from a pinned commit. Python prepares data, packs weights and exports Core ML models.
 
@@ -84,6 +84,66 @@ $env:PYTHONUTF8 = 1
 cd cuda
 cargo test --release --locked -- --include-ignored --test-threads=1
 ```
+
+## Linux, Windows, Android and iOS (CPU only)
+
+The `vieneu` crate also runs on the processor alone: x86-64 Linux and Windows, arm64 Linux and Android, and iOS. It builds like any Rust crate, without build flags or a GPU, and picks its kernels when it starts:
+
+| Processor | INT8 backbone and acoustic layer | Float decoder |
+|---|---|---|
+| x86-64 | SSE2, AVX2, AVX-VNNI, AVX-512 VNNI | SSE2, AVX2 with FMA, AVX-512 |
+| arm64 | NEON, dotprod, SME2 | NEON, SME2 |
+
+INT8 sums are exact on every level. Float results differ slightly between instruction sets, so the same seed can give different codes and a different clip length on another device. `VIENEU_CPU=neon` (or `sse2`, `avx2` and so on) holds the engine to a lower level for a comparison.
+
+The engine reads three files, about 250 MB together, which are the same on every system: `native.bin`, `sea_g2p.bin` and `int8/tokenizer.json`. On Linux, with uv, curl and Rust installed, `./setup.sh` makes them and builds the program. On Windows, in PowerShell, with uv and Rust installed:
+
+```powershell
+uv venv --python 3.12 .venv
+uv pip install --python .venv/Scripts/python.exe --no-deps -r requirements.txt
+.venv/Scripts/python.exe tools/model_files.py
+cargo build --release --locked --manifest-path native/Cargo.toml --target-dir native/target
+native/target/release/vieneu-native.exe --models models -v "Hải Đăng" -o chao.wav "Chào bạn, hôm nay bạn thế nào?"
+```
+
+For a phone, make the files on a computer and put them in the app. The resident mode (`--start`, `--serve`) needs Unix sockets, so it is not on Windows.
+
+By default the engine takes the fast cores of the device, at most four on ARM and eight on x86-64, and four cores on an iPhone. Set another count with `--threads N` or `Config { threads }`. Generation and decoding are always two threads, so 1 behaves like 2. The weights are mapped read-only.
+
+### Speed
+
+Medians with the model loaded, for sentences of about 1.5, 5 and 8 seconds of speech (short / medium / long). ONNX is the original SDK on the CPU. Time it yourself with `cargo run --release --manifest-path native/Cargo.toml --example bench -- "$PWD/models"`.
+
+| Host and engine | Threads | First sound, ms | Whole clip, ms | Speed against real time | Peak memory |
+|---|---:|---:|---:|---:|---:|
+| M4, SME2 | 4 | 48 / 79 / 106 | 108 / 316 / 532 | 14× / 16× / 16× | 290 MiB |
+| M4, dotprod | 4 | 52 / 81 / 107 | 118 / 360 / 619 | 13× / 14× / 13× | 290 MiB |
+| M4, dotprod | 2 | 94 / 155 / 216 | 206 / 577 / 989 | 7.4× / 8.6× / 8.3× | 290 MiB |
+| M4, ONNX | 4 | 83 / 109 / 132 | 273 / 760 / 1,367 | 6.2× / 6.5× / 6.4× | 900 MiB |
+| iPhone 16e (A18), SME2 | 4 | 124 / 184 / 269 | 295 / 866 / 1,513 | 5.2× / 5.7× / 5.4× | 287 MiB |
+| iPhone 16e (A18), SME2 | 2 | 178 / 258 / 358 | 348 / 956 / 1,640 | 4.4× / 5.2× / 5.0× | 287 MiB |
+| M1, Linux | 4 | 67 / 103 / 140 | 157 / 471 / 817 | 9.2× / 11× / 11× | 290 MiB |
+| M1, Linux | 2 | 113 / 187 / 257 | 244 / 697 / 1,197 | 5.9× / 7.2× / 7.2× | 290 MiB |
+| M1, Linux, ONNX | 4 | 410 / 438 / 547 | 1,643 / 4,876 / 8,982 | 1.0× / 1.1× / 1.0× | 700 MiB |
+| M1, Android emulator | 4 | 74 / 113 / 151 | 169 / 497 / 854 | 8.5× / 10× / 10× | 290 MiB |
+| M1, Android emulator | 2 | 113 / 188 / 262 | 247 / 709 / 1,218 | 5.8× / 7.0× / 7.0× | 290 MiB |
+| Xeon E5-2699 v4, Windows, AVX2 | 8 | 188 / 295 / 391 | 370 / 1,062 / 1,796 | 4.1× / 4.7× / 4.6× | 280 MiB |
+| Xeon E5-2699 v4, Windows, AVX2 | 4 | 291 / 467 / 632 | 533 / 1,446 / 2,406 | 2.9× / 3.5× / 3.5× | 280 MiB |
+| Xeon, Windows, ONNX | 8 | 321 / 370 / 424 | 1,277 / 3,756 / 6,683 | 1.3× / 1.4× / 1.4× | 700–820 MiB |
+
+The M4 and the Xeon were in use for other work during these runs. The Xeon is an old two-socket server processor. The iPhone was warm from earlier runs, which slows it down; the numbers are medians of four launches with two rounds each. No Android phone, no x86-64 Linux machine and no AVX-512 processor has been timed.
+
+### Speech
+
+`tools/listen.py` judged 42 clips of each system against ONNX, whose word error rate was 1.4%:
+
+| Clips from | Word error rate | Largest change of one frequency band |
+|---|---:|---:|
+| M4, at the NEON, dotprod and SME2 levels | 0.7% | 1.9 dB |
+| M1, Linux and Android emulator, identical files | 0.2% | 2.0 dB |
+| Windows, AVX2 | 1.1% | 2.0 dB |
+
+The SSE2, AVX-VNNI and AVX-512 levels passed the kernel and model tests under emulators, but their speech was not judged.
 
 ## Playback over Cove
 
@@ -225,6 +285,6 @@ With model assets installed, run the Python tests and generate ONNX reference da
 just verify vieneu
 ```
 
-The tests compare Metal and the matrix unit with scalar arithmetic, transformer output with ONNX and MOSS waveforms for identical code sequences. Speculation tests compare codes and audio samples across sequential generation, repeated prompts and deliberately incorrect guesses. Other tests cover slow playback, interruptions and Rust allocations in the inner loops. The results apply only to the tested inputs. See the [M4 benchmark report](benchmarks/m4-sme/README.md).
+The tests compare Metal, the matrix unit and every CPU kernel level with scalar arithmetic, transformer output with ONNX and MOSS waveforms for identical code sequences. Speculation tests compare codes and audio samples across sequential generation, repeated prompts and deliberately incorrect guesses. Other tests cover slow playback, interruptions and Rust allocations in the inner loops. The results apply only to the tested inputs. See the [M4 benchmark report](benchmarks/m4-sme/README.md).
 
 To test process startup and shutdown, run `./models/vieneu/tools/check-resident.sh` from the repository root with no active session. It also checks that a request with an invalid voice name leaves the destination file intact.

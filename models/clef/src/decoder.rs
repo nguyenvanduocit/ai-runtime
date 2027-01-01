@@ -8,9 +8,9 @@ use crate::qwen35::{OUTPUT_EMBEDDINGS, Qwen35};
 use crate::vision::PromptMultimodal;
 
 /// Final normalized states, `hidden_size` values for each token.
-#[cfg(not(windows))]
+#[cfg(not(backend = "cuda"))]
 pub(crate) type Hidden = Vec<f32>;
-#[cfg(windows)]
+#[cfg(backend = "cuda")]
 pub(crate) use crate::gpu::Hidden;
 
 pub struct Decoder<'a> {

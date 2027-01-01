@@ -1,4 +1,5 @@
-//! Vietnamese speech to text inside your program, on a Mac with an M4 chip or later.
+//! Vietnamese speech to text inside your program, on the CPU of a Mac (M4 or later), an iPhone, Android, Linux or
+//! Windows.
 //!
 //! ```no_run
 //! # fn main() -> Result<(), tinyasr_vi::Error> {
@@ -73,7 +74,7 @@ impl From<&str> for Error {
     }
 }
 
-/// Where the encoder runs. All but the CPU need `zap-v1.mlmodelc` in the models folder.
+/// Where the encoder runs. All but the CPU are for Macs and need `zap-v1.mlmodelc` in the models folder.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Device {
     /// The best choice for one recording or call at a time. It loads fastest and leaves the GPU alone.
@@ -105,7 +106,7 @@ pub struct Options {
     pub device: Device,
     pub offload: Offload,
     /// Threads for the larger steps, counting the calling one. By default one per performance
-    /// core, or two when the GPU does the encoding.
+    /// core (see `default_threads`), or two when the GPU does the encoding.
     pub threads: Option<usize>,
     /// Follow only the best guess at each step: faster and a little less accurate.
     pub fast: bool,
@@ -124,11 +125,18 @@ impl Default for Options {
     }
 }
 
-/// One thread per performance core, which is where the larger steps run best.
+/// One thread per performance core, which is where the larger steps run best: on a Mac or an iPhone the fastest kind of
+/// core (one thread on an iPhone with the matrix unit), on an Android or Linux arm64 chip with big and little cores all
+/// but the little ones. At most 4 elsewhere (and on those chips), as more adds little.
 #[doc(hidden)]
 pub fn default_threads() -> usize {
     let available = std::thread::available_parallelism().map_or(1, |n| n.get());
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    // Two fast cores share the matrix unit of an iPhone: the second adds heat and no speed.
+    #[cfg(all(target_os = "ios", target_arch = "aarch64", feature = "accelerate"))]
+    if tinyasr::supported() {
+        return 1;
+    }
+    #[cfg(all(target_vendor = "apple", target_arch = "aarch64"))]
     {
         unsafe extern "C" {
             fn sysctlbyname(
@@ -155,7 +163,76 @@ pub fn default_threads() -> usize {
             return (cores as usize).min(available);
         }
     }
+    #[cfg(all(
+        any(target_os = "linux", target_os = "android"),
+        target_arch = "aarch64"
+    ))]
+    {
+        let cores = allowed_cpus().and_then(|cpus| {
+            big_cores(&cpus, |cpu| {
+                let path = format!("/sys/devices/system/cpu/cpu{cpu}/cpu_capacity");
+                std::fs::read_to_string(path).ok()?.trim().parse().ok()
+            })
+        });
+        if let Some(cores) = cores {
+            return cores.min(4).min(available);
+        }
+    }
     available.min(4)
+}
+
+/// The CPUs this thread may run on.
+#[cfg(all(
+    any(target_os = "linux", target_os = "android"),
+    target_arch = "aarch64"
+))]
+fn allowed_cpus() -> Option<Vec<usize>> {
+    let status = std::fs::read_to_string("/proc/thread-self/status").ok()?;
+    cpu_list(
+        status
+            .lines()
+            .find_map(|l| l.strip_prefix("Cpus_allowed_list:"))?,
+    )
+}
+
+/// "0-3,6" as the kernel writes a set of CPUs.
+#[cfg(any(
+    test,
+    all(
+        any(target_os = "linux", target_os = "android"),
+        target_arch = "aarch64"
+    )
+))]
+fn cpu_list(text: &str) -> Option<Vec<usize>> {
+    let mut cpus = Vec::new();
+    for part in text.trim().split(',') {
+        let (first, last) = part.split_once('-').unwrap_or((part, part));
+        let (first, last): (usize, usize) = (first.parse().ok()?, last.parse().ok()?);
+        if first > last || last - first > 4096 {
+            return None;
+        }
+        cpus.extend(first..=last);
+    }
+    Some(cpus)
+}
+
+/// How many of `cpus` are not little ones, from the kernel's capacity of each (the fastest is 1024): a little core does
+/// well under 40% of the fastest core's work, and a step that waits for it is slower than one without it. None when the
+/// capacity of any of them is not known.
+#[cfg(any(
+    test,
+    all(
+        any(target_os = "linux", target_os = "android"),
+        target_arch = "aarch64"
+    )
+))]
+fn big_cores(cpus: &[usize], capacity: impl Fn(usize) -> Option<u32>) -> Option<usize> {
+    let all: Vec<u64> = cpus
+        .iter()
+        .map(|&cpu| capacity(cpu).map(u64::from))
+        .collect::<Option<_>>()?;
+    let most = *all.iter().max()?;
+    Some(all.iter().filter(|&&c| c * 5 >= most * 2).count())
 }
 
 /// The words as a sentence.
@@ -380,6 +457,35 @@ const _: () = {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn little_cores_are_not_counted() {
+        use super::{big_cores, cpu_list};
+        let all = |c: &[u32]| {
+            let cpus: Vec<usize> = (0..c.len()).collect();
+            big_cores(&cpus, |i| c.get(i).copied())
+        };
+        // 4 big + 4 little, 2 + 6, 1 prime + 3 big + 4 little with lower middle cores, all alike
+        assert_eq!(all(&[250, 250, 250, 250, 1024, 1024, 1024, 1024]), Some(4));
+        assert_eq!(all(&[300, 300, 300, 300, 300, 300, 1024, 1024]), Some(2));
+        assert_eq!(all(&[182, 182, 182, 182, 498, 498, 498, 1024]), Some(4));
+        assert_eq!(all(&[1024; 4]), Some(4));
+        assert_eq!(all(&[]), None);
+        assert_eq!(all(&[0, 0]), Some(2));
+        // gaps in the numbers (a core off, or not ours), and a core whose capacity cannot be read
+        let sparse = |i| match i {
+            0 => Some(250),
+            6 | 7 => Some(1024),
+            _ => None,
+        };
+        assert_eq!(big_cores(&[0, 6, 7], sparse), Some(2));
+        assert_eq!(big_cores(&[0], sparse), Some(1));
+        assert_eq!(big_cores(&[0, 1, 6, 7], sparse), None);
+        assert_eq!(cpu_list(" 0,6-7\n"), Some(vec![0, 6, 7]));
+        assert_eq!(cpu_list("0-3"), Some(vec![0, 1, 2, 3]));
+        assert_eq!(cpu_list(""), None);
+        assert_eq!(cpu_list("3-1"), None);
+    }
+
     use super::*;
 
     fn models() -> &'static Path {
@@ -397,6 +503,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires the downloaded models"]
     fn every_way_in_gives_the_same_words_on_several_threads() {
         let asr = TinyAsr::open(models()).unwrap();
         let pcm = sample("hai-dang.wav");
@@ -449,6 +556,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires the downloaded models"]
     fn the_detector_hears_speech_and_not_silence() {
         let mut vad = VoiceDetector::open(models()).unwrap();
         let mut heard = |pcm: &[i16]| {

@@ -7,10 +7,34 @@ const TAPS: usize = 2 * HALF + 1;
 const OUT: usize = 640;
 const INPUT: usize = 3 * (OUT - 1) + TAPS;
 
-#[cfg(all(feature = "accelerate", target_arch = "aarch64", target_os = "macos"))]
+#[cfg(all(
+    feature = "accelerate",
+    target_arch = "aarch64",
+    target_vendor = "apple"
+))]
 #[link(name = "Accelerate", kind = "framework")]
 unsafe extern "C" {
     fn vDSP_desamp(x: *const f32, step: isize, w: *const f32, y: *mut f32, n: usize, taps: usize);
+}
+
+/// The filter's sum, in eight lanes so that it compiles to vector instructions. Like vDSP's on Apple chips, it rounds
+/// differently from a sum taken one product after another.
+#[cfg(not(all(
+    feature = "accelerate",
+    target_arch = "aarch64",
+    target_vendor = "apple"
+)))]
+fn dot(x: &[f32], taps: &[f32; TAPS]) -> f32 {
+    let mut lanes = [0f32; 8];
+    let (x8, x1) = x.as_chunks::<8>();
+    let (w8, w1) = taps.as_chunks::<8>();
+    for (a, b) in x8.iter().zip(w8) {
+        for l in 0..8 {
+            lanes[l] += a[l] * b[l];
+        }
+    }
+    let rest: f32 = x1.iter().zip(w1).map(|(a, b)| a * b).sum();
+    lanes.iter().sum::<f32>() + rest
 }
 
 pub struct Decimator {
@@ -54,7 +78,11 @@ impl Decimator {
                 break;
             }
             let n = 1 + (self.used - TAPS) / 3;
-            #[cfg(all(feature = "accelerate", target_arch = "aarch64", target_os = "macos"))]
+            #[cfg(all(
+                feature = "accelerate",
+                target_arch = "aarch64",
+                target_vendor = "apple"
+            ))]
             // SAFETY: (n-1)*3 + TAPS <= used <= INPUT and n <= OUT. Buffers are disjoint.
             unsafe {
                 vDSP_desamp(
@@ -66,13 +94,13 @@ impl Decimator {
                     TAPS,
                 );
             }
-            #[cfg(not(all(feature = "accelerate", target_arch = "aarch64", target_os = "macos")))]
+            #[cfg(not(all(
+                feature = "accelerate",
+                target_arch = "aarch64",
+                target_vendor = "apple"
+            )))]
             for (i, y) in out[..n].iter_mut().enumerate() {
-                *y = self.input[3 * i..]
-                    .iter()
-                    .zip(&self.taps)
-                    .map(|(a, b)| a * b)
-                    .sum();
+                *y = dot(&self.input[3 * i..3 * i + TAPS], &self.taps);
             }
             emit(&out[..n]);
             self.input.copy_within(n * 3..self.used, 0);
@@ -114,6 +142,35 @@ mod tests {
                 .sum();
             assert!((expected - y).abs() < 1e-5);
         }
+    }
+}
+
+/// Whichever way this computer adds (vDSP or eight lanes), the result is within f32 rounding of the exact sum.
+#[test]
+fn filter_sum_is_within_rounding() {
+    let mut seed = 7u32;
+    let mut noise = || {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        (seed >> 8) as f32 / 8388608. - 1.
+    };
+    let input: Vec<f32> = (0..9000).map(|_| noise()).collect();
+    let mut d = Decimator::new();
+    let taps = d.taps;
+    let mut output = vec![];
+    d.push(&input, |x| output.extend_from_slice(x));
+    d.finish(|x| output.extend_from_slice(x));
+    assert_eq!(output.len(), input.len().div_ceil(3));
+    for (i, &y) in output.iter().enumerate() {
+        let (mut sum, mut size) = (0f64, 0f64);
+        for (j, &w) in taps.iter().enumerate() {
+            let x = input.get((i * 3 + j).wrapping_sub(HALF));
+            let v = f64::from(w) * f64::from(x.copied().unwrap_or_default());
+            sum += v;
+            size += v.abs();
+        }
+        // one rounding per product and per addition, each at most half an f32 step of what was added
+        let bound = TAPS as f64 * f64::from(f32::EPSILON) * size;
+        assert!((sum - f64::from(y)).abs() <= bound, "{i}: {y} {sum}");
     }
 }
 

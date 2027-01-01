@@ -1,4 +1,4 @@
-//! Apple Silicon: expand lossless BF16 table entries directly in NEON registers.
+//! 64-bit ARM: expand lossless BF16 table entries directly in NEON registers.
 use super::{VOCAB, sample};
 use core::{arch::aarch64::*, slice};
 const H: usize = 768;
@@ -18,13 +18,18 @@ unsafe fn expand(p: *const u16) -> (float32x4_t, float32x4_t) {
     }
 }
 
-// Four simultaneous rows share each load from the 768-element hidden state.
 pub fn project(w: &[u16], x: &[f32], logits: &mut [f32; VOCAB]) {
-    assert_eq!(w.len(), TABLE);
+    project_rows(w, x, logits)
+}
+
+/// The dot product of `x` with each row of `w`, four rows or a multiple of four.
+// Four simultaneous rows share each load from the 768-element hidden state.
+pub fn project_rows(w: &[u16], x: &[f32], logits: &mut [f32]) {
+    assert!(logits.len().is_multiple_of(4) && w.len() == logits.len() * H);
     assert_eq!(x.len(), H);
     // SAFETY: every group has four complete rows and H is divisible by eight.
     unsafe {
-        for base in (0..VOCAB).step_by(4) {
+        for base in (0..logits.len()).step_by(4) {
             let mut lo = [vdupq_n_f32(0.); 4];
             let mut hi = lo;
             for i in (0..H).step_by(8) {

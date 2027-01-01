@@ -16,7 +16,7 @@ impl Drop for Server {
 }
 
 #[test]
-#[ignore = "requires the local model and a supported GPU"]
+#[ignore = "requires the local model"]
 fn decisions_and_prompt_reuse() {
     let mut server = Server(
         Command::new(env!("CARGO_BIN_EXE_clef"))
@@ -100,21 +100,9 @@ fn decisions_and_prompt_reuse() {
         conn.read_to_string(&mut String::new()).unwrap();
         ask(req)
     };
-    let close = |a: &Value, b: &Value| {
-        for (a, b) in [
-            (&a["person"]["noul"], &b["person"]["noul"]),
-            (&a["room"]["confidence"], &b["room"]["confidence"]),
-            (&a["brightness"]["score"], &b["brightness"]["score"]),
-        ] {
-            assert!(
-                (a.as_f64().unwrap() - b.as_f64().unwrap()).abs() < 0.01,
-                "{a} vs {b}"
-            );
-        }
-    };
     let fresh = clear(&req);
     assert_eq!(fresh["usage"]["cached_tokens"], 0);
-    close(&changed["answers"], &fresh["answers"]);
+    close(&changed["answers"], &fresh["answers"], "answers");
     // Prompts of growing length end in tiles of every size; one more word barely moves an answer.
     for n in 1..=9 {
         req["questions"]["person"]["instructions"] =
@@ -136,6 +124,7 @@ fn decisions_and_prompt_reuse() {
         "{lit}"
     );
     assert_eq!(lit["answers"]["room"]["choice"], "awake");
+    close(&lit["answers"], &clear(&req)["answers"], "answers");
     // One opaque red RGB pixel. Exercise resizing, the vision tower and image prefix reuse.
     let image = json!({
         "model":"clef-flash","state":"Look at the image.",
@@ -153,4 +142,26 @@ fn decisions_and_prompt_reuse() {
         "{again}"
     );
     assert_eq!(again["answers"]["color"]["choice"], "red");
+    close(&again["answers"], &clear(&image)["answers"], "answers");
+}
+
+/// The same questions answered with the same choices, and every number within 0.01.
+fn close(a: &Value, b: &Value, at: &str) {
+    match (a, b) {
+        (Value::Object(a), Value::Object(b)) => {
+            assert_eq!(
+                a.keys().collect::<Vec<_>>(),
+                b.keys().collect::<Vec<_>>(),
+                "{at}"
+            );
+            for (key, a) in a {
+                close(a, &b[key], &format!("{at}.{key}"));
+            }
+        }
+        (Value::Number(x), Value::Number(y)) => {
+            let off = (x.as_f64().unwrap() - y.as_f64().unwrap()).abs();
+            assert!(off < 0.01, "{at}: {x} vs {y}");
+        }
+        _ => assert_eq!(a, b, "{at}"),
+    }
 }

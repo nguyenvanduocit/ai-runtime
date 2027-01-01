@@ -1,5 +1,6 @@
 //! Clef answers questions about a text or a picture with probabilities, inside your program. It
-//! runs on the GPU of a Mac with an M4 chip or later, or of a PC with NVIDIA CUDA.
+//! runs on the GPU of a Mac with an M4 chip or later, on NVIDIA CUDA with the `cuda` feature on
+//! Windows, and on the CPU of Linux, Windows, Android and iOS.
 //!
 //! ```no_run
 //! use clef::{Clef, Request};
@@ -20,28 +21,34 @@
 //! ```
 //!
 //! The model runs on a thread of its own and takes one request at a time. Loaded, it needs about
-//! 6 GB of memory. There is no server, no other process and no network access.
+//! 6 GB of memory. There is no server, no other process and no network access. On a CPU,
+//! [`Options`] sets how many threads it uses.
 
 mod checkpoint;
 mod clef;
 mod clef_gpu;
+#[cfg(backend = "cpu")]
+mod cpu;
 mod decoder;
 mod engine;
-#[cfg_attr(windows, path = "cuda.rs")]
-#[cfg_attr(not(windows), path = "metal.rs")]
+#[cfg_attr(backend = "cuda", path = "cuda.rs")]
+#[cfg_attr(backend = "metal", path = "metal.rs")]
+#[cfg(not(backend = "cpu"))]
 mod gpu;
+#[cfg(backend = "cpu")]
+use cpu as gpu;
 mod qwen35;
 mod request;
 mod vision;
 
 pub use clef::MODEL_NAME;
-pub use engine::Clef;
+pub use engine::{Clef, Options};
 pub use request::{Choice, Error, Reply, Request, Score};
 
 pub(crate) use checkpoint::Checkpoint;
 pub(crate) use decoder::Decoder;
 
-#[cfg(not(windows))]
+#[cfg(backend = "metal")]
 fn metal_error(bytes: &[u8]) -> String {
     let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
     String::from_utf8_lossy(&bytes[..end]).into_owned()

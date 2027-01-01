@@ -17,3 +17,47 @@ jobs:
       - run: python air list
       - run: git ls-files -z '*.sh' 'models/vieneu/speak*' 'models/tinyasr/vieneu' ':!*.py' | xargs -0 -n1 sh -n
       - run: cargo test --locked --manifest-path models/vieneu/Cargo.toml
+
+  # The engines on computers without a supported GPU. No model files, so only the tests that need none.
+  cpu:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest]
+        crate: [models/vieneu/native, models/tinyasr, models/clef]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: ${{ matrix.crate }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo clippy --locked --release --all-targets -- -D warnings
+      - run: cargo test --locked --release
+      - if: matrix.crate == 'models/tinyasr'
+        run: cargo test --release --manifest-path vendor/tinyasr/Cargo.toml
+
+  phones:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: aarch64-linux-android }
+          - { os: macos-latest, target: aarch64-apple-ios }
+          - { os: macos-latest, target: aarch64-apple-darwin }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup target add ${{ matrix.target }}
+      - if: matrix.target == 'aarch64-linux-android'
+        run: |
+          bin=$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin
+          {
+            echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$bin/aarch64-linux-android28-clang"
+            echo "CC_aarch64_linux_android=$bin/aarch64-linux-android28-clang"
+            echo "CXX_aarch64_linux_android=$bin/aarch64-linux-android28-clang++"
+            echo "AR_aarch64_linux_android=$bin/llvm-ar"
+          } >> "$GITHUB_ENV"
+      - run: |
+          for crate in models/vieneu/native models/tinyasr models/clef; do
+            cargo build --locked --release --target ${{ matrix.target }} --manifest-path $crate/Cargo.toml
+          done

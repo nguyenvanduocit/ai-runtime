@@ -1,10 +1,10 @@
-// Matrix products on the M4 matrix unit (SME2). Every kernel performs the same
+// Matrix products on the matrix unit (SME2) of M4 and A18 chips. Every kernel performs the same
 // fused multiply-adds in the same order as the NEON code it replaces, so the
 // results are equal bit for bit.
 #include <arm_sme.h>
 #include <sys/sysctl.h>
 
-// The kernels assume 64-byte streaming vectors, as on every M4.
+// The kernels assume 64-byte streaming vectors, as on every M4 and A18.
 int ta_supported(void) {
     int sme2 = 0, bytes = 0;
     size_t a = sizeof sme2, b = sizeof bytes;

@@ -1,4 +1,4 @@
-//! Matrix products on the M4 matrix unit (`sme.c`), equal to the NEON kernels bit for bit.
+//! Matrix products on the matrix unit of M4 and A18 chips (`sme.c`), equal to the NEON kernels bit for bit.
 use super::{Lay, NR, Packed, Quant, neon, pack_rows, pack_rows16};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 
@@ -30,10 +30,16 @@ unsafe extern "C" {
     );
 }
 
-/// Whether this Mac has the matrix unit that arrived with the M4.
+/// Whether this chip has the matrix unit that arrived with the M4 and the A18.
 pub fn supported() -> bool {
     // SAFETY: only reads two system properties.
     unsafe { ta_supported() != 0 }
+}
+
+/// Whether to use it (asked once): `supported`, and TINYASR_SME=0 (for tests of the other kernels) does not say no.
+pub(crate) fn available() -> bool {
+    static A: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *A.get_or_init(|| supported() && !std::env::var("TINYASR_SME").is_ok_and(|v| v == "0"))
 }
 
 /// out (m x n) = a (m x k) * W + bias on the calling thread. The unit is shared by all
@@ -44,7 +50,7 @@ pub(super) fn float(a: &[f32], b: &Packed, bias: Option<&[f32]>, out: &mut [f32]
     assert!(a.len() == m * k && out.len() == m * n && b.data.len() == n.div_ceil(NR) * NR * k);
     assert!(bias.is_none_or(|v| v.len() >= n));
     let mut columns = crate::pool::any(k.next_multiple_of(16) * 16);
-    // SAFETY: the lengths are asserted above. The program refuses to start without SME2.
+    // SAFETY: the lengths are asserted above. Only called where `available` said yes.
     unsafe {
         ta_float(
             a.as_ptr(),
@@ -116,8 +122,8 @@ impl<'a> Job<'a> {
     fn fast(&self, i: usize) {
         let ((r, rows, j), w) = (self.block(i), self.w);
         let (n, k, ng) = (w.n, w.k, w.k / w.group);
-        // SAFETY: `new` checks the lengths and `block` stays inside them. The program refuses to
-        // start without SME2.
+        // SAFETY: `new` checks the lengths and `block` stays inside them. `Lay::Wide` is only built where
+        // `available` said yes (the tests ask `supported`).
         unsafe {
             ta_quant(
                 self.q.as_ptr().add(r * k),
@@ -227,6 +233,9 @@ pub(super) fn quant(w: &Quant, a: &[f32], m: usize, bias: Option<&[f32]>, wide: 
 
 #[test]
 fn quant_matches_neon() {
+    if !supported() {
+        return;
+    }
     for (m, n, k, g) in [
         (2, 8, 64, 64),
         (2, 400, 384, 64),
@@ -280,6 +289,9 @@ fn quant_matches_neon() {
 
 #[test]
 fn float_matches_neon() {
+    if !supported() {
+        return;
+    }
     let mut seed = 1u32;
     let mut next = || {
         seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);

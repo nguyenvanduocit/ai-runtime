@@ -27,7 +27,7 @@ must be exactly one of that field's allowed options.";
 const HEAD_CONFIG: &str = "joint_head_config.json";
 const HEAD_WEIGHTS: &str = "joint_head.safetensors";
 /// Prompt limit of the reference implementation.
-const MAX_LENGTH: usize = 16_384;
+pub(crate) const MAX_LENGTH: usize = 16_384;
 const MAX_QUESTIONS: usize = 64;
 const MAX_OPTIONS: usize = 1024;
 const LN_EPS: f32 = 1e-5;
@@ -474,7 +474,7 @@ impl Attention {
         };
         let dim = width / self.heads;
         let out = gpu.zeros(q.rows, width)?;
-        #[cfg(windows)]
+        #[cfg(backend = "cuda")]
         if dim == 64 && kv.rows > 0 {
             run.attention64(&q, &kv, &out);
             return self.out.apply(run, &out);
@@ -739,7 +739,7 @@ impl JointHead {
         })
     }
 
-    #[cfg(windows)]
+    #[cfg(backend = "cuda")]
     fn upload(&self, hidden: &Hidden) -> Result<Tensor, String> {
         if self.hidden_size == 0
             || hidden.len() == 0
@@ -751,7 +751,7 @@ impl JointHead {
         Ok(Tensor::of_states(hidden, self.hidden_size))
     }
 
-    #[cfg(not(windows))]
+    #[cfg(not(backend = "cuda"))]
     fn upload(&self, hidden: &[f32]) -> Result<Tensor, String> {
         if self.hidden_size == 0
             || hidden.is_empty()

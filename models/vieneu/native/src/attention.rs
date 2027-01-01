@@ -1,5 +1,5 @@
 //! Streaming causal attention and KV storage for VieNeu and MOSS.
-use super::{ensure, mm_into, vvexpf};
+use super::{Compute, GemmScratch, ensure, mm_into};
 
 #[derive(Default)]
 pub struct Cache {
@@ -14,6 +14,7 @@ pub struct Attention {
     pub v: Vec<f32>,
     pub result: Vec<f32>,
     scores: Vec<f32>,
+    gemm: GemmScratch,
 }
 impl Attention {
     pub fn split(&mut self, qkv: &[f32], width: usize, kv: usize) {
@@ -26,7 +27,8 @@ impl Attention {
             self.v.extend_from_slice(&r[width + kv..]);
         }
     }
-    pub fn reserve(&mut self, size: usize, scores: usize) {
+    pub fn reserve(&mut self, size: usize, scores: usize, product: usize) {
+        self.gemm.reserve(product);
         for v in [&mut self.q, &mut self.k, &mut self.v, &mut self.result] {
             ensure(v, size);
         }
@@ -45,7 +47,13 @@ impl Cache {
         self.k.truncate(tokens * width);
         self.v.truncate(tokens * width);
     }
-    pub fn attend(&mut self, a: &mut Attention, [width, d, window]: [usize; 3], verify: bool) {
+    pub fn attend(
+        &mut self,
+        cx: &Compute,
+        a: &mut Attention,
+        [width, d, window]: [usize; 3],
+        verify: bool,
+    ) {
         a.result.resize(a.q.len(), 0.);
         // Keep the same GEMM shapes and reduction order as a single-token
         // run when a speculative batch contains multiple causal queries.
@@ -53,23 +61,28 @@ impl Cache {
         let kv = a.k.len() / (a.q.len() / stride);
         for (i, q) in a.q.chunks_exact(stride).enumerate() {
             self.rows(
+                cx,
                 q,
                 &a.k[i * kv..(i + 1) * kv],
                 &a.v[i * kv..(i + 1) * kv],
                 [width, d, window],
                 &mut a.result[i * stride..(i + 1) * stride],
                 &mut a.scores,
+                &mut a.gemm,
             );
         }
     }
+    #[allow(clippy::too_many_arguments)]
     fn rows(
         &mut self,
+        cx: &Compute,
         q: &[f32],
         k: &[f32],
         v: &[f32],
         [width, d, window]: [usize; 3],
         result: &mut [f32],
         scores: &mut Vec<f32>,
+        gemm: &mut GemmScratch,
     ) {
         let m = q.len() / width;
         let kv = k.len() / m;
@@ -84,43 +97,31 @@ impl Cache {
         for h in 0..width / d {
             let base = h / group * d;
             mm_into(
+                cx,
                 &q[h * d..],
                 &self.k[base..],
                 scores,
                 [m, n, d],
                 [width, kv, n],
                 true,
+                gemm,
             );
-            for (i, row) in scores.chunks_exact_mut(n).enumerate() {
+            cx.each_row(scores, n, |i, row| {
                 let end = n - m + i + 1;
                 let begin = end.saturating_sub(window);
-                let active = &mut row[begin..end];
-                let peak = active.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-                for x in active.iter_mut() {
-                    *x = (*x - peak) * scale
-                }
-                if active.len() > 16 {
-                    // vForce supports in-place exponential.
-                    unsafe { vvexpf(active.as_mut_ptr(), active.as_ptr(), &(active.len() as i32)) };
-                } else {
-                    for x in active.iter_mut() {
-                        *x = x.exp()
-                    }
-                }
-                let inv = active.iter().sum::<f32>().recip();
-                for x in active {
-                    *x *= inv
-                }
+                cx.softmax(&mut row[begin..end], scale);
                 row[..begin].fill(0.);
                 row[end..].fill(0.);
-            }
+            });
             mm_into(
+                cx,
                 scores,
                 &self.v[base..],
                 &mut result[h * d..],
                 [m, d, n],
                 [n, kv, width],
                 false,
+                gemm,
             );
         }
         if n > window {

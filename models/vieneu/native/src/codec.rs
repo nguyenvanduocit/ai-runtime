@@ -1,17 +1,27 @@
 // Streaming MOSS Nano decoder. Resolve all parameter names once at load time.
-use crate::math::{Attention, Cache, Weights, add, mm, norm, rotate};
+use crate::math::{Attention, Cache, Compute, GemmScratch, Weights, add, mm, norm, rotate};
+use std::time::Duration;
+#[cfg(vn_metal)]
 use std::{
     ffi::{CString, c_char},
     os::unix::ffi::OsStrExt,
     path::Path,
-    time::{Duration, Instant},
+    time::Instant,
 };
+#[cfg(vn_metal)]
 unsafe extern "C" {
     fn vn_ane(models: *const c_char, compile: i32) -> i32;
     fn vn_ff(layer: i32, x: *const f32, y: *mut f32) -> i32;
-    fn erff(x: f32) -> f32;
+    fn vn_ane_clear();
+}
+/// Core ML is one per process. This drops the networks that an earlier model loaded.
+#[cfg(vn_metal)]
+pub fn forget_coreml() {
+    // SAFETY: no model runs while another one loads.
+    unsafe { vn_ane_clear() }
 }
 /// Loads the Core ML networks in the folder `models`, after compiling them if asked to.
+#[cfg(vn_metal)]
 pub fn coreml(models: &Path, compile: bool) -> bool {
     let Ok(models) = CString::new(models.as_os_str().as_bytes()) else {
         return false;
@@ -22,7 +32,7 @@ pub fn coreml(models: &Path, compile: bool) -> bool {
 pub const FRAMES: usize = 6;
 pub const SAMPLES: usize = 3840 * FRAMES;
 const ROWS: usize = FRAMES * 32;
-const LAYERS: [usize; 4] = [4, 2, 2, 4];
+pub const LAYERS: [usize; 4] = [4, 2, 2, 4];
 const WINDOW: [usize; 4] = [500, 800, 1200, 1600];
 struct Layer<'a> {
     norm1: &'a [f32],
@@ -37,19 +47,23 @@ struct Scratch {
     h: Vec<f32>,
     temp: Vec<f32>,
     attn: Attention,
+    gemm: GemmScratch,
     coreml: Duration,
-    #[cfg(test)]
+    #[cfg(all(test, vn_metal))]
     accelerated: usize,
 }
 fn skip(x: &mut [f32], y: &[f32], scale: &[f32]) {
     assert_eq!(x.len(), y.len());
-    for ((t, v), s) in x.iter_mut().zip(y).zip(scale.iter().cycle()) {
-        *t += v * s;
+    for (x, y) in x.chunks_mut(scale.len()).zip(y.chunks(scale.len())) {
+        for ((t, v), s) in x.iter_mut().zip(y).zip(scale) {
+            *t += v * s;
+        }
     }
 }
 impl Layer<'_> {
     fn block(
         &mut self,
+        cx: &Compute,
         stage: usize,
         layer: usize,
         x: &mut [f32],
@@ -59,16 +73,19 @@ impl Layer<'_> {
         let (h, temp, attn) = (&mut s.h, &mut s.temp, &mut s.attn);
         h.clear();
         h.extend_from_slice(x);
-        norm(h, self.norm1, Some(self.bias1));
-        mm(h, proj[0], 256, temp);
+        norm(cx, h, self.norm1, Some(self.bias1));
+        mm(cx, h, proj[0], 256, temp, &mut s.gemm);
         attn.split(temp, 256, 256);
         rotate(&mut attn.q, self.cache.pos, 256, true);
         rotate(&mut attn.k, self.cache.pos, 256, true);
-        self.cache.attend(attn, [256, 64, WINDOW[stage]], false);
-        mm(&attn.result, proj[1], 256, h);
+        self.cache.attend(cx, attn, [256, 64, WINDOW[stage]], false);
+        mm(cx, &attn.result, proj[1], 256, h, &mut s.gemm);
         skip(x, h, self.s1);
         h.copy_from_slice(x);
-        norm(h, self.norm2, Some(self.bias2));
+        norm(cx, h, self.norm2, Some(self.bias2));
+        #[cfg(not(vn_metal))]
+        let _ = layer;
+        #[cfg(vn_metal)]
         if stage == 3 && h.len() == 192 * 256 {
             temp.resize(h.len(), 0.);
             // SAFETY: the fixed Core ML shape is exactly 192 rows of 256 floats.
@@ -84,11 +101,9 @@ impl Layer<'_> {
                 return;
             }
         }
-        mm(h, proj[2], 256, temp);
-        for v in temp.iter_mut() {
-            *v *= 0.5 * (1. + unsafe { erff(*v * std::f32::consts::FRAC_1_SQRT_2) });
-        }
-        mm(temp, proj[3], 1024, h);
+        mm(cx, h, proj[2], 256, temp, &mut s.gemm);
+        cx.gelu(temp);
+        mm(cx, temp, proj[3], 1024, h, &mut s.gemm);
         skip(x, h, self.s2);
     }
 }
@@ -99,9 +114,10 @@ pub struct Codec<'a> {
     work: Scratch,
     x: Vec<f32>,
     other: Vec<f32>,
+    cx: &'a Compute,
 }
 impl<'a> Codec<'a> {
-    pub fn new(w: &'a Weights) -> Self {
+    pub fn new(w: &'a Weights, cx: &'a Compute) -> Self {
         // Also initialize when MOSS runs standalone or Metal is disabled.
         crate::math::rope_table();
         let mut layers = Vec::with_capacity(12);
@@ -126,8 +142,16 @@ impl<'a> Codec<'a> {
                 });
             }
         }
+        // The largest product packs 1024 by 256 values, or the history of one head.
+        const PRODUCT: usize = 1024 * 512;
         let mut attn = Attention::default();
-        attn.reserve(ROWS * 256, ROWS * (WINDOW[3] + ROWS));
+        attn.reserve(
+            ROWS * 256,
+            ROWS * (WINDOW[3] + ROWS),
+            (ROWS + 32) * (WINDOW[3] + ROWS),
+        );
+        let mut gemm = GemmScratch::default();
+        gemm.reserve(PRODUCT);
         Self {
             w,
             layers,
@@ -136,12 +160,14 @@ impl<'a> Codec<'a> {
                 h: Vec::with_capacity(ROWS * 256),
                 temp: Vec::with_capacity(ROWS * 1024),
                 attn,
+                gemm,
                 coreml: Duration::ZERO,
-                #[cfg(test)]
+                #[cfg(all(test, vn_metal))]
                 accelerated: 0,
             },
             x: Vec::with_capacity(ROWS * 384),
             other: Vec::with_capacity(ROWS * 384),
+            cx,
         }
     }
     pub fn reset(&mut self) {
@@ -154,14 +180,14 @@ impl<'a> Codec<'a> {
     pub fn take_coreml(&mut self) -> Duration {
         std::mem::take(&mut self.work.coreml)
     }
-    #[cfg(test)]
+    #[cfg(all(test, vn_metal))]
     pub fn accelerated(&self) -> usize {
         self.work.accelerated
     }
     pub fn decode(&mut self, frames: &[[usize; 16]]) -> &[f32] {
         assert!((1..=FRAMES).contains(&frames.len()));
         let table = self.w.f("codes");
-        let (x, other) = (&mut self.x, &mut self.other);
+        let (x, other, cx) = (&mut self.x, &mut self.other, self.cx);
         x.clear();
         for frame in frames {
             for (ch, &code) in frame.iter().enumerate() {
@@ -170,11 +196,11 @@ impl<'a> Codec<'a> {
                 x.extend_from_slice(&table[i..i + 8]);
             }
         }
-        mm(x, self.w.f("proj"), 128, other);
+        mm(cx, x, self.w.f("proj"), 128, other, &mut self.work.gemm);
         for row in other.as_chunks_mut::<512>().0 {
             add(row, self.w.f("bias"));
         }
-        mm(other, self.w.f("expand"), 512, x);
+        mm(cx, other, self.w.f("expand"), 512, x, &mut self.work.gemm);
         for row in x.as_chunks_mut::<768>().0 {
             add(row, self.w.f("expand_b"));
         }
@@ -192,14 +218,21 @@ impl<'a> Codec<'a> {
                     dst[(i % factor) * (768 / factor) + i / factor] = v;
                 }
             }
-            mm(other, self.mats[mat], 768 / factor, x);
+            mm(
+                cx,
+                other,
+                self.mats[mat],
+                768 / factor,
+                x,
+                &mut self.work.gemm,
+            );
             mat += 1;
             for l in 0..count {
-                self.layers[id].block(stage, l, x, &self.mats[mat..mat + 4], &mut self.work);
+                self.layers[id].block(cx, stage, l, x, &self.mats[mat..mat + 4], &mut self.work);
                 id += 1;
                 mat += 4;
             }
-            mm(x, self.mats[mat], 256, other);
+            mm(cx, x, self.mats[mat], 256, other, &mut self.work.gemm);
             std::mem::swap(x, other);
             mat += 1;
         }

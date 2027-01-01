@@ -5,7 +5,7 @@ use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::time::Duration;
 
-use clef::{Clef, Error, MODEL_NAME};
+use clef::{Clef, Error, MODEL_NAME, Options};
 use serde_json::{Value, json};
 
 /// Request bodies carry images as base64.
@@ -108,11 +108,12 @@ fn serve(mut stream: TcpStream, clef: &Clef) {
 pub fn run(
     dir: PathBuf,
     port: u16,
+    options: Options,
     bound: impl FnOnce(std::net::SocketAddr),
 ) -> Result<(), String> {
     let listener =
         TcpListener::bind(("127.0.0.1", port)).map_err(|e| format!("port {port}: {e}"))?;
-    let clef = Clef::open(dir).map_err(|e| e.to_string())?;
+    let clef = Clef::open_with(dir, options).map_err(|e| e.to_string())?;
     bound(listener.local_addr().map_err(|e| e.to_string())?);
     for stream in listener.incoming().flatten() {
         let clef = clef.clone();

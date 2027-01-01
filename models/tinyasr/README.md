@@ -1,6 +1,6 @@
 # TinyASR: Vietnamese speech to text
 
-TinyASR transcribes Vietnamese offline and gives each word a start and end time. It reads WAV files or a live audio stream, on a Mac with an **M4 chip or later** or on [Windows with an NVIDIA GPU](#windows-with-nvidia-cuda). It opens no network ports and leaves the microphone off.
+TinyASR transcribes Vietnamese offline and gives each word a start and end time. It reads WAV files or a live audio stream, on a Mac with an **M4 chip or later** or on [Windows with an NVIDIA GPU](#windows-with-nvidia-cuda). The library and the command also run on the [CPU of iPhone, Android, Linux and Windows](#iphone-android-linux-and-windows-on-the-cpu). It opens no network ports and leaves the microphone off.
 
 ![Launch to the first line for one file: 58 ms on the CPU, 108 to 122 ms in the other modes, 130 ms with the original library. Launch to the last line for 36 files: 0.52 s in hybrid mode, 1.05 s on the CPU, 1.54 s with the original library.](../../docs/figures/asr.svg)
 
@@ -15,7 +15,7 @@ TinyASR transcribes Vietnamese offline and gives each word a start and end time.
 
 Medians on a Mac mini M4 with two synthetic voices. [Full report](benchmarks/m4-sme/)
 
-[Transcribe files](#transcribe-wav-files) · [In a Rust app](#in-a-rust-app) · [Live audio](#stream-directly-from-vieneu) · [Build from source](#build-from-source) · [How it runs on the CPU](#cpu-optimizations) · [Tests](#tests)
+[Transcribe files](#transcribe-wav-files) · [In a Rust app](#in-a-rust-app) · [Other systems](#iphone-android-linux-and-windows-on-the-cpu) · [Live audio](#stream-directly-from-vieneu) · [Build from source](#build-from-source) · [How it runs on the CPU](#cpu-optimizations) · [Tests](#tests)
 
 ## Transcribe WAV files
 
@@ -74,9 +74,9 @@ Close stdin to finalize the last sentence. Ignore `partial` if you only need the
 
 ## Build from source
 
-Install Rust 1.88 or later for edition 2024 and `as_chunks`, Python 3.9+, curl and Xcode Command Line Tools. Run `./build-native.sh` on the target machine. The first build needs internet access to download the Vietnamese model, Silero VAD and Rust crates. The script verifies the SHA-256 checksums of the models. The library is in `vendor/tinyasr`, changed from the [original](https://github.com/dkaraush/tinyasr/tree/c2e03f26442ab2e4b9e14c3919a85eede2f86d84). `python3 setup.py --upstream` puts the original in `vendor/cache/upstream` for comparisons.
+Install Rust 1.89 or later, Python 3.9+, curl and Xcode Command Line Tools. Run `./build-native.sh` on the target machine. The first build needs internet access to download the Vietnamese model, Silero VAD and Rust crates. The script verifies the SHA-256 checksums of the models. The library is in `vendor/tinyasr`, changed from the [original](https://github.com/dkaraush/tinyasr/tree/c2e03f26442ab2e4b9e14c3919a85eede2f86d84). `python3 setup.py --upstream` puts the original in `vendor/cache/upstream` for comparisons.
 
-To move a build to a compatible CPU architecture, place `models` next to the executable or pass `--models DIR`. Rebuild with `target-cpu=native` when changing chip generations. The Apple build runs on M4 and later only.
+To move a build to a compatible CPU architecture, place `models` next to the executable or pass `--models DIR`. Rebuild with `target-cpu=native` when changing chip generations. The Mac build runs on M4 and later only.
 
 ## Metal and ANE
 
@@ -104,6 +104,71 @@ The runtime loads the front end and packs the Vietnamese model in parallel. The 
 - The GPU encoder requires the pinned Vietnamese model and the default weight layout. Remove overrides for `TINYASR_KERNEL` or `INT8_DOT` if the layout is unsupported. Look for `Metal encoder completed 23/23 Zapformer layers` on stderr. Windows above 1,536 padded rows run on CPU. A failed GPU pass or nonfinite result triggers a CPU retry with the original inputs and disables the GPU encoder for subsequent windows.
 - Each block produces 64 rows with three extra context rows on either side. TinyASR zeros rows outside the signal before ConvNeXt. It caches up to two full blocks for reuse when the mel features match, including context.
 - At load time, TinyASR checks the SHA-256 digest of `vi.tzf` and prints the Core ML execution plan to stderr. On the tested M4, Core ML preferred the selected device for all seven convolutions. The plan alone tells you neither utilization nor speed. The command fails if the matching model is missing or no convolutions prefer the selected device. If a prediction fails at runtime, TinyASR warns and retries on CPU.
+
+## iPhone, Android, Linux and Windows on the CPU
+
+`cargo build --release` needs no flags. The program asks the CPU at run time which instructions it has:
+
+- **x86-64:** SSE2 alone is enough. AVX, AVX2 with FMA, AVX-VNNI and AVX-512 (with VNNI) are used where present.
+- **arm64:** NEON, with dot product and int8 matrix instructions where present. On Apple chips with the matrix unit (SME2; M4 and A18) the `accelerate` feature uses it, and NEON on older iPhones. Building for iOS needs Xcode.
+- **`accelerate`** is on by default. Outside Apple chips it only keeps features and token scores between decoding passes.
+
+By default one thread runs per performance core: the fastest kind of core on an iPhone (one thread if it has the matrix unit, which its cores share), the cores that are not little ones on Android and Linux arm64, and at most four elsewhere. `Options::threads` or `--threads` changes it. Fewer threads use less CPU time: on Linux arm64, live audio with previews cost 0.40 CPU seconds per second with one thread and 0.59 with four.
+
+Against the [original library](https://github.com/dkaraush/tinyasr/tree/c2e03f26442ab2e4b9e14c3919a85eede2f86d84), both built without flags, on recordings from FLEURS with beam width four. Compute time is seconds of work for one second of audio, loaded model, whole files:
+
+| Computer | Threads | Original | Now |
+|---|---:|---:|---:|
+| Mac mini M4 | 1 | 0.036 | 0.017 |
+| | 2 | 0.021 | 0.013 |
+| | 4 | 0.016 | 0.012 |
+| iPhone 16e (A18), warm from use | 1 | 0.071 | 0.035 |
+| | 2 | 0.065 | 0.040 |
+| Linux arm64 in Docker on the M4 (no matrix unit used) | 1 | 0.043 | 0.044 |
+| | 2 | 0.027 | 0.028 |
+| | 4 | 0.020 | 0.020 |
+| Android emulator on an M1 (not a phone) | 1 | 0.061 | 0.061 |
+| | 2 | 0.039 | 0.038 |
+| | 4 | 0.029 | 0.029 |
+| Windows, Xeon E5-2699 v4 (AVX2) | 1 | 0.220 | 0.188 |
+| | 2 | 0.141 | 0.119 |
+| | 4 | 0.096 | 0.082 |
+
+On arm64 without the matrix unit, compute time is the same as the original's. Loading and memory, with four threads:
+
+| Computer | Load, original | Load, now | Peak memory, original | Peak memory, now |
+|---|---:|---:|---:|---:|
+| Mac mini M4 | 73 ms | 14 ms | 332 MB | 297 MB |
+| iPhone 16e, 2 threads | 175 ms | 32 ms | 209 MB | 208 MB |
+| Linux arm64 | 92 ms | 24 ms | 190 MB | 146 MB |
+| Android emulator | 131 ms | 33 ms | 189 MB | 141 MB |
+| Windows | 382 ms | 104 ms | 164 MB | 117 MB |
+
+Live audio arrives in blocks of 20 ms. Most blocks cost next to nothing and some cost a decoding pass. What is left when a recording ends is decoded then, and is timed on its own. The work per second of audio counts both.
+
+The two builds do not do equal work here. Before speech, this one keeps up to a second of the audio that came, where the original drops silence. With previews, each also decodes more or less often depending on how fast it runs. With four threads, medians of five runs, written as original / now:
+
+| Without previews | One block, average | End of a recording, average | Work per second of audio |
+|---|---:|---:|---:|
+| Mac mini M4 | 0.061 / 0.046 ms | 136 / 107 ms | 0.015 / 0.011 s |
+| Linux arm64 | 0.127 / 0.122 ms | 146 / 150 ms | 0.020 / 0.020 s |
+| Android emulator | 0.188 / 0.180 ms | 216 / 215 ms | 0.029 / 0.029 s |
+| Windows | 0.59 / 0.49 ms | 624 / 594 ms | 0.086 / 0.078 s |
+
+| With previews | One block, average | End of a recording, average | Work per second of audio |
+|---|---:|---:|---:|
+| Mac mini M4 | 3.9 / 2.6 ms | 185 / 86 ms | 0.21 / 0.14 s |
+| Linux arm64 | 4.4 / 4.2 ms | 208 / 134 ms | 0.24 / 0.22 s |
+| Android emulator | 5.9 / 5.6 ms | 292 / 192 ms | 0.32 / 0.30 s |
+| Windows | 13.9 / 13.1 ms | 963 / 527 ms | 0.78 / 0.70 s |
+
+On the first 400 FLEURS recordings, one scorer counts 7.06% wrong words on the Mac, 7.08% on the Android emulator (arm64 without the matrix unit) and 7.01% on Windows (x86-64). The three differ in the text of 29 to 40 recordings.
+
+The iPhone slows down as it warms up: its first runs, while cool, took 0.025 s per second of audio with one or two threads. Warm, live audio cost 0.28 s per second with previews and 0.024 s without, with one thread. iOS ends a program that computes for about 20 seconds without showing anything, so measure a phone in short runs. No Android phone was measured. To measure a computer or phone, give the benchmark the models folder and 16 kHz mono WAVs or a folder of them:
+
+```sh
+cargo run --release --example bench -- models --threads 2 recordings/
+```
 
 ## Windows with NVIDIA CUDA
 
@@ -174,7 +239,7 @@ Punctuation and word timestamps can vary across builds. For subtitles, check sen
 export RUSTFLAGS="-C target-cpu=native"
 export CARGO_BUILD_BUILD_DIR="$PWD/target/intermediate"
 cargo test --release --locked
-# Test Metal and ANE after running ./build-apple.sh
+# Test with the models, and Metal and ANE, after running ./build-apple.sh
 cargo test --release --locked -- --ignored
 cargo test --release --manifest-path vendor/tinyasr/Cargo.toml --features accelerate --lib
 ```

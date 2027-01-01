@@ -9,7 +9,7 @@ use crate::{
 use sea_g2p_rs::{g2p::G2PEngine, lang::vi::Normalizer};
 use std::{cell::RefCell, cmp::Ordering, collections::HashMap, io, path::Path};
 use tokenizers::Tokenizer;
-use vieneu_sampler::{apple::project, sample};
+use vieneu_sampler::sample;
 
 // NumPy RandomState-compatible MT19937. Match the reference draw order across channels.
 struct Rng {
@@ -54,27 +54,35 @@ struct Voice {
     anchor: Vec<f32>,
     reference: Vec<[usize; 16]>,
 }
-fn voices(w: &Weights) -> HashMap<String, Voice> {
-    let entries: HashMap<String, serde_json::Value> =
-        serde_json::from_slice(w.get("voices")).unwrap();
-    entries
-        .into_iter()
-        .map(|(name, entry)| {
-            let emb: Vec<f32> = serde_json::from_value(entry["speaker_emb"].clone()).unwrap();
-            assert_eq!(emb.len(), 192);
+fn voices(w: &Weights, cx: &Compute) -> HashMap<String, Voice> {
+    w.voices
+        .iter()
+        .map(|(name, record)| {
             let mut anchor = w.f("xvec_b").to_vec();
             for (v, row) in anchor.iter_mut().zip(w.f("xvec_w").as_chunks::<192>().0) {
-                *v += row.iter().zip(&emb).map(|(a, b)| a * b).sum::<f32>();
+                *v += row
+                    .iter()
+                    .zip(&record.speaker)
+                    .map(|(a, b)| a * b)
+                    .sum::<f32>();
             }
-            norm(&mut anchor, w.f("xvec_ln_w"), Some(w.f("xvec_ln_b")));
-            let mut reference: Vec<[usize; 16]> =
-                serde_json::from_value(entry["codes"].clone()).unwrap();
+            norm(cx, &mut anchor, w.f("xvec_ln_w"), Some(w.f("xvec_ln_b")));
+            let mut reference = record.codes.clone();
             if reference.len() > 1 && reference.last().unwrap()[0] == 455 {
                 reference.pop();
             }
-            (name, Voice { anchor, reference })
+            (name.clone(), Voice { anchor, reference })
         })
         .collect()
+}
+/// `Scope::spawn`, with an error instead of a panic when the system has no thread left.
+pub fn spawn<'scope, T: Send + 'scope>(
+    scope: &'scope std::thread::Scope<'scope, '_>,
+    work: impl FnOnce() -> T + Send + 'scope,
+) -> Result<std::thread::ScopedJoinHandle<'scope, T>, String> {
+    std::thread::Builder::new()
+        .spawn_scoped(scope, work)
+        .map_err(|e| format!("cannot start a thread: {e}"))
 }
 // Only a complete match is reusable. Global input quantization and the
 // voice frames at the end of the prompt rule out partial prefix reuse.
@@ -113,6 +121,7 @@ pub struct Engine<'a> {
     presets: HashMap<String, Voice>,
     text: &'a [f32],
     audio: &'a [u16],
+    cx: &'a Compute,
 }
 // Mirror the SDK's guard against continued speech when EOS is missed on short prompts.
 fn frame_cap(phones: &str) -> usize {
@@ -203,18 +212,20 @@ fn ended(text: &[f32], local: &[f32], rival: &mut usize) -> bool {
 }
 impl<'a> Engine<'a> {
     /// `models` is the folder with the text dictionary and the tokenizer.
-    pub fn new(w: &'a Weights, models: &Path) -> Result<Self, String> {
+    pub fn new(w: &'a Weights, cx: &'a Compute, models: &Path) -> Result<Self, String> {
         let dict = models.join("sea_g2p.bin");
         let shown = dict.display();
         let path = dict
             .to_str()
             .ok_or_else(|| format!("{shown}: the path is not UTF-8"))?;
         let (g2p, norm, tok, presets, backbone, acoustic) = std::thread::scope(|s| {
-            let backbone = s.spawn(|| Transformer::new(w, false));
-            let acoustic = s.spawn(|| Transformer::new(w, true));
-            s.spawn(|| w.touch());
-            let tok = s.spawn(|| Tokenizer::from_file(models.join("int8/tokenizer.json")));
-            let presets = s.spawn(|| voices(w));
+            let backbone = spawn(s, || Transformer::new(w, cx, false))?;
+            let acoustic = spawn(s, || Transformer::new(w, cx, true))?;
+            spawn(s, || w.touch())?;
+            let tok = spawn(s, || {
+                Tokenizer::from_file(models.join("int8/tokenizer.json"))
+            })?;
+            let presets = spawn(s, || voices(w, cx))?;
             let g2p = G2PEngine::new(path).map_err(|e| format!("{shown}: {e}"))?;
             let norm = Normalizer::new("vi", Some(path));
             // Compile lazy text rules on the inference thread while the Metal
@@ -236,7 +247,7 @@ impl<'a> Engine<'a> {
                 backbone,
                 previous: Prompt::default(),
                 acoustic,
-                codec: Codec::new(w),
+                codec: Codec::new(w, cx),
                 hidden: Vec::new(),
                 draft: Draft::new(),
             }),
@@ -244,6 +255,7 @@ impl<'a> Engine<'a> {
             g2p,
             tok,
             presets,
+            cx,
             text: w.f("text_emb"),
             audio: w.get("audio_emb"),
         })
@@ -314,7 +326,7 @@ impl<'a> Engine<'a> {
     ) -> io::Result<usize> {
         let w = &self.audio[ch * 1024 * H..(ch + 1) * 1024 * H];
         let mut logits = [0f32; 1024];
-        project(w, local, &mut logits);
+        self.cx.project(w, local, &mut logits);
         let mut unique = [0i32; 64];
         let mut n = 0;
         for frame in history.iter().rev().take(64) {
@@ -370,6 +382,12 @@ impl<'a> Engine<'a> {
                     let ids = profile
                         .time(Stage::Text, || self.tok.encode(ph.as_str(), false))
                         .map_err(|e| io::Error::other(e.to_string()))?;
+                    let rows = self.text.len() / H;
+                    if ids.get_ids().iter().any(|&id| id as usize >= rows) {
+                        return Err(io::Error::other(
+                            "int8/tokenizer.json does not fit this model",
+                        ));
+                    }
                     let prompt = ids.len() + v.reference.len() + 3;
                     if prompt > 1024 {
                         return Err(io::Error::other("Prompt exceeds 1024 tokens"));
@@ -564,10 +582,10 @@ mod tests {
     fn verified_drafts_preserve_samples_and_rng() {
         let models = crate::check::models();
         let _device = DEVICE_TEST.lock().unwrap();
-        assert!(metal());
-        assert!(crate::codec::coreml(models, false));
+        crate::check::devices();
         let w = Weights::open(models).unwrap();
-        let e = Engine::new(&w, models).unwrap();
+        let cx = Compute::new(0);
+        let e = Engine::new(&w, &cx, models).unwrap();
         let render = |draft| {
             let mut out = Vec::new();
             // Profiled requests must follow the same path as ordinary ones.

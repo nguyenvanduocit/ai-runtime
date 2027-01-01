@@ -464,8 +464,8 @@ mod tests {
                 let mut result = vec![0.; (m + 16) * n];
                 out.read(0, &mut result).unwrap();
                 assert!(result[m * n..].iter().all(|v| *v == 0.));
-                for (i, row) in x.chunks_exact(K).enumerate() {
-                    for (j, weights) in weights.chunks_exact(K).enumerate() {
+                for (i, row) in x.as_chunks::<K>().0.iter().enumerate() {
+                    for (j, weights) in weights.as_chunks::<K>().0.iter().enumerate() {
                         let expected: f32 =
                             row.iter().zip(weights).map(|(a, w)| a.to_f32() * w).sum();
                         assert_eq!(result[i * n + j], expected, "{m}x{n} at {i},{j}");
@@ -579,7 +579,7 @@ mod tests {
         let codes = MAX_WEIGHTS / 2 + 64 * 4096;
         let groups = (MAX_WEIGHTS / 64 + 64 * 64) * 2;
         let mut bytes = memmap2::MmapMut::map_anon(codes + 2 * groups + (1 << 20)).unwrap();
-        for (i, word) in bytes[..codes].chunks_exact_mut(4).enumerate() {
+        for (i, word) in bytes[..codes].as_chunks_mut::<4>().0.iter_mut().enumerate() {
             word.copy_from_slice(&noise(i).to_le_bytes());
         }
         for i in 0..groups / 2 {

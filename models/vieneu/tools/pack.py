@@ -159,7 +159,7 @@ def export():
         if k.startswith("model.decoder."):
             write(k, w)
     voices = json.loads(
-        files("vieneu").joinpath("assets/voices_v3_turbo.json").read_text()
+        files("vieneu").joinpath("assets/voices_v3_turbo.json").read_text("utf-8")
     )["presets"]
     write(
         "voices", np.frombuffer(json.dumps(voices, ensure_ascii=False).encode(), "u1")
@@ -168,12 +168,17 @@ def export():
 
 if __name__ == "__main__":
     index = {}
-    with open("native.tmp", "wb") as f:
-        f.write(bytes(65536))
-        export()
-        f.write(bytes(-f.tell() % 16384))
-        meta = json.dumps(index).encode()
-        assert len(meta) < 65532
-        f.seek(0)
-        f.write(len(meta).to_bytes(4, "little") + meta)
-    os.replace("native.tmp", "native.bin")
+    # A name of its own, so that two setups do not write into one file.
+    part = f"native.{os.getpid()}.tmp"
+    try:
+        with open(part, "wb") as f:
+            f.write(bytes(65536))
+            export()
+            f.write(bytes(-f.tell() % 16384))
+            meta = json.dumps(index).encode()
+            assert len(meta) < 65532
+            f.seek(0)
+            f.write(len(meta).to_bytes(4, "little") + meta)
+        os.replace(part, "native.bin")
+    finally:
+        Path(part).unlink(missing_ok=True)

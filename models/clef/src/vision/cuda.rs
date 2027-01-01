@@ -185,25 +185,3 @@ pub(super) unsafe fn encode_gpu(
     )?;
     y.read(0, out)
 }
-
-pub(super) fn decode_and_resize_rgb(
-    bytes: &[u8],
-    target_w: u32,
-    target_h: u32,
-) -> Result<(Vec<u8>, u32, u32), String> {
-    let reader = image::ImageReader::new(std::io::Cursor::new(bytes))
-        .with_guessed_format()
-        .map_err(|e| e.to_string())?;
-    if target_w == 0 || target_h == 0 {
-        let (w, h) = reader.into_dimensions().map_err(|e| e.to_string())?;
-        if w == 0 || h == 0 {
-            return Err("invalid image dimensions".into());
-        }
-        return Ok((Vec::new(), w, h));
-    }
-    let src = reader.decode().map_err(|e| e.to_string())?;
-    let rgb = src
-        .resize_exact(target_w, target_h, image::imageops::FilterType::CatmullRom)
-        .into_rgb8();
-    Ok((rgb.into_raw(), src.width(), src.height()))
-}

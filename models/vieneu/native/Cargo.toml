@@ -3,11 +3,15 @@ name = "vieneu"
 version = "0.1.0"
 edition = "2024"
 publish = false
-description = "VieNeu-TTS v3 Turbo: Vietnamese text to speech inside a Rust program on an M4 Mac"
+description = "VieNeu-TTS v3 Turbo: Vietnamese text to speech inside a Rust program"
 
 [[bin]]
 name = "vieneu-native"
 path = "src/main.rs"
+
+[features]
+# On an M4 Mac, run on the CPU alone, as on the other systems. For tests and comparisons.
+cpu = []
 
 [dependencies]
 sea-g2p-rs = {git="https://github.com/pnnbao97/sea-g2p",rev="2bc1c28968e50f03dd9ce937c0069800306cddef",default-features=false}

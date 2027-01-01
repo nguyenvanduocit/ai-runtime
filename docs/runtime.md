@@ -1,14 +1,14 @@
 # Local runtime
 
-The root command requires Python 3.10+ and uses the standard library. Inference stays in separate Rust programs. Use `./air doctor` to check tool paths and assets. `./air list` reports file presence and device choices. It does not initialize hardware. Use `python air` on Windows with the CUDA environment configured for Clef.
+The root command requires Python 3.10+ and uses the standard library. Inference stays in separate Rust programs. Use `./air doctor` to check tool paths and assets. `./air list` reports file presence and device choices. It does not initialize hardware. Use `python air` on Windows.
 
 ## One request
 
 Run from the repository root. On a Mac, every engine needs an M4 chip or later.
 
-- **VieNeu** uses Metal for supported prompt shapes, the CPU matrix unit for everything else and optional Core ML. Its own `./speak` wrapper can fall back to ONNX. The gateway requires the native build.
+- **VieNeu** on a Mac uses Metal for supported prompt shapes, the CPU matrix unit for everything else and optional Core ML. Its own `./speak` wrapper can fall back to ONNX. The gateway requires the native build. Elsewhere it runs on the CPU. On Windows the gateway loads it again for each request.
 - **TinyASR** accepts its native flags before the filename.
-- **Clef** selects Metal on macOS or CUDA on Windows at compile time.
+- **Clef** uses Metal on macOS and the CPU elsewhere. On Windows, `just build clef --features cuda` builds it for an NVIDIA GPU.
 
 ```sh
 ./air run vieneu --device metal -v "Mai Anh" "Xin chào các bạn." -o hello.wav

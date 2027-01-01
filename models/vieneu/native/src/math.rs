@@ -1,8 +1,33 @@
+use crate::layout::{self, Record};
 use memmap2::Mmap;
-use std::{collections::HashMap, ffi::CString, fs::File, path::Path};
+use std::{
+    collections::{BTreeMap, HashMap},
+    fs::File,
+    path::Path,
+};
+#[cfg(vn_metal)]
+#[path = "math/metal.rs"]
+mod backend;
+#[cfg(not(vn_metal))]
+#[path = "math/portable.rs"]
+mod backend;
+use backend::Stored;
+#[cfg(vn_metal)]
+pub use backend::metal;
+#[cfg(not(vn_metal))]
+pub use backend::prioritize;
+pub use backend::{Compute, GemmScratch, IntScratch, supported};
+/// Page size of the systems, to map the weights a page at a time.
+const PAGE: usize = if cfg!(target_vendor = "apple") {
+    16384
+} else {
+    4096
+};
+
 pub struct Weights {
     map: Mmap,
     index: HashMap<String, [usize; 2]>,
+    pub voices: BTreeMap<String, Record>,
 }
 impl Weights {
     /// Maps `native.bin` in the folder `models`.
@@ -21,15 +46,18 @@ impl Weights {
         if !index.values().all(inside) {
             return Err(bad(&"the file is incomplete"));
         }
-        Ok(Self { map, index })
+        let voices = layout::read(&map, &index).map_err(|e| bad(&e))?;
+        Ok(Self { map, index, voices })
     }
     pub fn get<T: bytemuck::Pod>(&self, key: &str) -> &[T] {
         let [p, n] = self.index[key];
         bytemuck::cast_slice(&self.map[p..p + n])
     }
+    #[cfg(vn_metal)]
     pub fn mapped(&self) -> &[u8] {
         &self.map
     }
+    #[cfg(vn_metal)]
     pub fn offset(&self, key: &str, bytes: usize) -> Option<usize> {
         let &[offset, len] = self.index.get(key)?;
         (len == bytes && offset % 4 == 0 && offset.checked_add(len)? <= self.map.len())
@@ -41,91 +69,82 @@ impl Weights {
     /// Map the pages of the backbone weights. The single generator thread
     /// would otherwise take these page faults during the first sentence.
     pub fn touch(&self) {
+        #[cfg(all(unix, not(vn_metal)))]
+        let _ = self.map.advise(memmap2::Advice::WillNeed);
         for (key, &[p, n]) in &self.index {
             if key.starts_with('b') && key.ends_with(".w") {
-                for page in self.map[p..p + n].chunks(16384) {
+                for page in self.map[p..p + n].chunks(PAGE) {
                     std::hint::black_box(page[0]);
                 }
             }
         }
     }
 }
-unsafe extern "C" {
-    fn vn_mm(
-        x: *const f32,
-        w: *const f32,
-        y: *mut f32,
-        m: i32,
-        n: i32,
-        k: i32,
-        ldx: i32,
-        ldw: i32,
-        ldy: i32,
-        trans: i32,
-    );
-    fn vn_init(src: *const i8) -> i32;
-    fn vn_prefill(x: *const i8, w: *const i8, y: *mut i32, m: i32, n: i32, k: i32) -> i32;
-    fn vn_supported() -> i32;
-    fn vn_rows(x: *const i8, w: *const i8, y: *mut i32, m: i32, n: i32, k: i32);
-    fn vn_panels(x: *const i8, w: *const i8, y: *mut i32, m: i32, n: i32, k: i32);
-    fn vvexpf(dst: *mut f32, src: *const f32, n: *const i32);
+/// Whether `len` values hold `rows` rows of `cols` values, `stride` values apart.
+pub fn holds(len: usize, rows: usize, stride: usize, cols: usize) -> bool {
+    rows.checked_sub(1)
+        .and_then(|gaps| gaps.checked_mul(stride))
+        .and_then(|last| last.checked_add(cols))
+        .is_some_and(|end| end <= len)
 }
-/// The projections need the matrix unit that arrived with the M4.
-pub fn supported() -> bool {
-    unsafe { vn_supported() != 0 }
+/// The shape and layout of one matrix product.
+#[derive(Clone, Copy)]
+struct GemmShape {
+    m: usize,
+    n: usize,
+    k: usize,
+    ldx: usize,
+    ldw: usize,
+    ldy: usize,
+    transposed: bool,
 }
-pub fn metal() -> bool {
-    let src = CString::new(include_str!("../metal/project.metal")).unwrap();
-    unsafe { vn_init(src.as_ptr()) != 0 }
-}
+#[allow(clippy::too_many_arguments)]
 fn mm_into(
+    cx: &Compute,
     x: &[f32],
     w: &[f32],
     y: &mut [f32],
     [m, n, k]: [usize; 3],
     [a, b, c]: [usize; 3],
     tr: bool,
+    scratch: &mut GemmScratch,
 ) {
     let (r, s) = if tr { (n, k) } else { (k, n) };
     assert!(
         m > 0
             && k > 0
             && n > 0
-            && x.len() >= (m - 1) * a + k
-            && w.len() >= (r - 1) * b + s
-            && y.len() >= (m - 1) * c + n
+            && holds(x.len(), m, a, k)
+            && holds(w.len(), r, b, s)
+            && holds(y.len(), m, c, n)
     );
-    // SAFETY: the shapes and last addressed elements are checked above.
-    unsafe {
-        vn_mm(
-            x.as_ptr(),
-            w.as_ptr(),
-            y.as_mut_ptr(),
-            m as i32,
-            n as i32,
-            k as i32,
-            a as i32,
-            b as i32,
-            c as i32,
-            tr as i32,
-        )
-    }
+    let shape = GemmShape {
+        m,
+        n,
+        k,
+        ldx: a,
+        ldw: b,
+        ldy: c,
+        transposed: tr,
+    };
+    cx.gemm(x, w, y, shape, scratch)
 }
-pub fn mm(x: &[f32], w: &[f32], k: usize, y: &mut Vec<f32>) {
+pub fn mm(
+    cx: &Compute,
+    x: &[f32],
+    w: &[f32],
+    k: usize,
+    y: &mut Vec<f32>,
+    scratch: &mut GemmScratch,
+) {
     let (m, n) = (x.len() / k, w.len() / k);
     assert_eq!((m * k, n * k), (x.len(), w.len()));
     y.resize(m * n, 0.);
-    mm_into(x, w, y, [m, n, k], [k, n, n], false);
+    mm_into(cx, x, w, y, [m, n, k], [k, n, n], false, scratch);
 }
-pub fn norm(x: &mut [f32], w: &[f32], bias: Option<&[f32]>) {
-    let n = w.len() as f32;
+pub fn norm(cx: &Compute, x: &mut [f32], w: &[f32], bias: Option<&[f32]>) {
     for r in x.chunks_exact_mut(w.len()) {
-        let mean = if bias.is_some() {
-            r.iter().sum::<f32>() / n
-        } else {
-            0.
-        };
-        let var = r.iter().map(|v| (v - mean) * (v - mean)).sum::<f32>() / n;
+        let (mean, var) = cx.moments(r, bias.is_some());
         let inv = 1. / (var + if bias.is_some() { 1e-5 } else { 1e-6 }).sqrt();
         for (v, scale) in r.iter_mut().zip(w) {
             *v = (*v - mean) * inv * scale;
@@ -184,8 +203,6 @@ mod attention;
 #[path = "quantization.rs"]
 mod quantization;
 pub use attention::{Attention, Cache};
-#[cfg(test)]
-use quantization::panels;
 pub use quantization::{Linear, Quant};
 
 pub fn ensure<T>(v: &mut Vec<T>, size: usize) {
@@ -195,93 +212,14 @@ pub fn ensure<T>(v: &mut Vec<T>, size: usize) {
 pub static DEVICE_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
 #[cfg(test)]
 mod tests {
-    use super::*;
-    // Includes both INT8 extremes, so the largest sums are covered.
-    fn inputs(m: usize, n: usize, k: usize) -> (Vec<i8>, Vec<i8>, Vec<i32>) {
-        let mut x: Vec<i8> = (0..m * k).map(|i| (i * 19) as i8).collect();
-        let mut w: Vec<i8> = (0..n * k).map(|i| (i * 77 + i / k * 5 + 3) as i8).collect();
-        // The first dot hits 2^24 at 1024 terms. The second exercises
-        // an odd integer above that bound after partial sums are merged.
-        x[..k].fill(-128);
-        w[..2 * k].fill(-128);
-        if k > 1024 && m > 1 {
-            x[k..2 * k].fill(-128);
-            x[k + 1024] = 1;
-            w[k + 1024] = 1;
-        }
-        let y = x
-            .chunks_exact(k)
-            .flat_map(|a| {
-                w.chunks_exact(k)
-                    .map(|b| a.iter().zip(b).map(|(&a, &b)| a as i32 * b as i32).sum())
-            })
-            .collect();
-        (x, w, y)
-    }
+    use super::holds;
+
     #[test]
-    fn matrix_unit_matches_scalar() {
-        assert!(supported());
-        // Every projection shape in the model, with each number of rows it can get.
-        for (n, k) in [(1280, 768), (768, 768), (6144, 768), (768, 3072)] {
-            for m in [1, 3] {
-                let (x, w, expected) = inputs(m, n, k);
-                let mut got = vec![0; m * n];
-                unsafe {
-                    vn_rows(
-                        x.as_ptr(),
-                        w.as_ptr(),
-                        got.as_mut_ptr(),
-                        m as i32,
-                        n as i32,
-                        k as i32,
-                    )
-                };
-                assert!(got == expected, "rows m={m} n={n} k={k}");
-            }
-        }
-        for (n, k) in [(2304, 768), (768, 768), (4096, 768), (768, 2048), (64, 16)] {
-            for m in 1..=5 {
-                let (x, w, expected) = inputs(m, n, k);
-                let w = panels(&w, k);
-                let mut got = vec![0; m * n];
-                unsafe {
-                    vn_panels(
-                        x.as_ptr(),
-                        w.as_ptr(),
-                        got.as_mut_ptr(),
-                        m as i32,
-                        n as i32,
-                        k as i32,
-                    )
-                };
-                assert!(got == expected, "panels m={m} n={n} k={k}");
-            }
-        }
-    }
-    #[test]
-    fn metal_matches_scalar() {
-        let _device = DEVICE_TEST.lock().unwrap();
-        assert!(metal());
-        for (m, n, k) in [(33, 128, 768), (16, 32, 3072), (63, 96, 2048), (16, 32, 32)] {
-            let (x, w, expected) = inputs(m, n, k);
-            let mut got = vec![0i32; m * n];
-            let ok = unsafe {
-                vn_prefill(
-                    x.as_ptr(),
-                    w.as_ptr(),
-                    got.as_mut_ptr(),
-                    m as i32,
-                    n as i32,
-                    k as i32,
-                )
-            };
-            if k % 64 != 0 {
-                assert_eq!(ok, 0);
-                assert!(got.iter().all(|&v| v == 0));
-                continue;
-            }
-            assert_eq!(ok, 1);
-            assert!(got == expected);
-        }
+    fn a_size_that_does_not_fit_is_not_held() {
+        assert!(holds(10, 3, 4, 2) && !holds(9, 3, 4, 2));
+        assert!(!holds(10, 0, 4, 2));
+        // Sizes that would wrap around to a small number.
+        assert!(!holds(1, 2, usize::MAX, 2));
+        assert!(!holds(8, 3, usize::MAX / 2 + 1, 2));
     }
 }

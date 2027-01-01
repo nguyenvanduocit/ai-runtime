@@ -1,6 +1,7 @@
 """Adapters for the existing process protocols. Each owns only its children."""
 
 import json
+import os
 import subprocess as sp
 import tempfile
 import time
@@ -97,6 +98,9 @@ class VieNeu(Worker):
 
     def start(self):
         self.exe = executable("vieneu")
+        if os.name == "nt":
+            # No resident process without Unix sockets. Each request loads the model.
+            return
         if self.running():
             # A separately started resident process belongs to the user.
             return
