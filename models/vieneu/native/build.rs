@@ -1,5 +1,17 @@
 use std::{env, path::Path, process::Command};
 fn main() {
+    // An M4 Mac runs on Metal, Accelerate, Core ML and the matrix unit. Everything else,
+    // and a Mac with the `cpu` feature, runs on the CPU alone and needs no C compiler.
+    println!("cargo::rustc-check-cfg=cfg(vn_metal)");
+    println!("cargo::rerun-if-changed=build.rs");
+    let target = |key: &str| env::var(format!("CARGO_CFG_TARGET_{key}")).unwrap_or_default();
+    if target("OS") != "macos"
+        || target("ARCH") != "aarch64"
+        || env::var_os("CARGO_FEATURE_CPU").is_some()
+    {
+        return;
+    }
+    println!("cargo::rustc-cfg=vn_metal");
     let out = env::var("OUT_DIR").unwrap();
     println!("cargo:rerun-if-changed=metal/prefill.m");
     let obj = format!("{out}/apple.o");

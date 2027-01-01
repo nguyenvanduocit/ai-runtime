@@ -1,27 +1,22 @@
 mod output;
+#[cfg(unix)]
+mod resident;
+#[cfg(not(unix))]
+#[path = "no_resident.rs"]
+mod resident;
 use output::Air;
 use serde_json::{Value, json};
 use std::{
-    env, fs,
-    io::{self, BufRead, Read, Write},
-    os::unix::{
-        fs::{DirBuilderExt, PermissionsExt},
-        net::{UnixListener, UnixStream},
-        process::CommandExt,
-    },
-    path::{Path, PathBuf},
-    process::{Command, Stdio},
-    thread,
-    time::{Duration, Instant},
+    env,
+    io::{self, BufRead, Write},
+    path::PathBuf,
 };
-use vieneu::{Options, VieNeu, pcm16};
+use vieneu::{Config, Options, VieNeu, pcm16};
 
 /// Relative to the VieNeu folder, where `run` starts.
 const MODELS: &str = "models";
-const DIR: &str = ".runtime";
-const SOCKET: &str = ".runtime/voice.sock";
-/// A flag and the PCM of the longest block.
-const PACKET: usize = 1 + 2 * vieneu::MAX_BLOCK;
+/// The PCM of the longest block.
+const BLOCK: usize = 2 * vieneu::MAX_BLOCK;
 const HELP: &str =
     "Usage: ./speak [-v VOICE] [--seed N] [--air | --stdout-f32 | -o FILE.wav] [TEXT]
   ./speak --stdout-f32 TEXT   Stream mono 48 kHz little-endian float32 to stdout
@@ -30,47 +25,9 @@ const HELP: &str =
   ./speak --no-speculate TEXT   Disable verified draft tokens
   ./speak --profile TEXT        Print the time spent in each stage to stderr
   ./speak --reference TEXT      Original Python/ONNX path
-  ./speak --portable TEXT       Portable Python/Rust path";
-
-fn packet(w: &mut UnixStream, data: &[u8]) -> io::Result<()> {
-    w.write_all(&(data.len() as u32).to_le_bytes())?;
-    w.write_all(data)
-}
-fn receive(r: &mut UnixStream, buf: &mut Vec<u8>) -> io::Result<()> {
-    let mut n = [0u8; 4];
-    r.read_exact(&mut n)?;
-    let len = u32::from_le_bytes(n) as usize;
-    if len > 2_000_000 {
-        return Err(io::Error::other("Packet too large"));
-    }
-    buf.resize(len, 0);
-    r.read_exact(buf)
-}
-fn request(msg: &Value, mut emit: impl FnMut(&[u8]) -> io::Result<()>) -> io::Result<()> {
-    let mut s = UnixStream::connect(SOCKET)?;
-    packet(&mut s, &serde_json::to_vec(msg)?)?;
-    let mut data = Vec::with_capacity(PACKET);
-    loop {
-        receive(&mut s, &mut data)?;
-        if data.is_empty() {
-            return Ok(());
-        }
-        if data[0] == 1 {
-            return Err(io::Error::other(
-                String::from_utf8_lossy(&data[1..]).to_string(),
-            ));
-        }
-        // Stage times follow the audio, and only when the request asks for them.
-        if data[0] == 2 {
-            eprintln!("{}", String::from_utf8_lossy(&data[1..]));
-            continue;
-        }
-        emit(&data[1..])?;
-    }
-}
-fn resident() -> bool {
-    UnixStream::connect(SOCKET).is_ok()
-}
+  ./speak --portable TEXT       Portable Python/Rust path
+  ./speak --models FOLDER TEXT  Use this folder instead of models/ here
+  ./speak --threads N TEXT      Threads for the arithmetic when it runs on the CPU alone";
 /// Returns the stage times if the options ask for them.
 fn speak(
     engine: &VieNeu,
@@ -84,139 +41,38 @@ fn speak(
     }
     Ok(speech.report().cloned())
 }
-fn serve() -> io::Result<()> {
-    if !Path::new(DIR).exists() {
-        fs::DirBuilder::new().mode(0o700).create(DIR)?;
-    }
-    let meta = fs::symlink_metadata(DIR)?;
-    if !meta.is_dir() || meta.permissions().mode() & 0o077 != 0 {
-        return Err(io::Error::other("Expected a private .runtime directory"));
-    }
-    let lock = fs::File::create(format!("{DIR}/voice.lock"))?;
-    lock.try_lock().map_err(io::Error::other)?;
-    if Path::new(SOCKET).exists() {
-        fs::remove_file(SOCKET)?;
-    }
-    let engine = VieNeu::open(MODELS).map_err(io::Error::other)?;
-    let listener = UnixListener::bind(SOCKET)?;
-    let mut buf = Vec::with_capacity(PACKET);
-    let mut data = Vec::new();
-    for connection in listener.incoming() {
-        // macOS can return EINVAL when a readiness probe disconnects before
-        // accept or setsockopt. A broken client must not stop the resident process.
-        let mut s = match connection {
-            Ok(s) => s,
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    io::ErrorKind::ConnectionAborted
-                        | io::ErrorKind::Interrupted
-                        | io::ErrorKind::InvalidInput
-                ) =>
-            {
-                continue;
-            }
-            Err(e) => return Err(e),
-        };
-        if s.set_read_timeout(Some(Duration::from_secs(10))).is_err()
-            || s.set_write_timeout(Some(Duration::from_secs(30))).is_err()
-        {
-            continue;
-        }
-        if receive(&mut s, &mut data).is_err() {
-            continue;
-        }
-        let Ok(msg) = serde_json::from_slice::<Value>(&data) else {
-            continue;
-        };
-        match msg["command"].as_str() {
-            Some("stop") => {
-                fs::remove_file(SOCKET)?;
-                let _ = packet(&mut s, &[]);
-                break;
-            }
-            Some("speak") => {
-                let options = Options {
-                    voice: msg["voice"].as_str().unwrap_or_default().into(),
-                    seed: msg["seed"].as_u64().unwrap_or(42) as u32,
-                    speculate: msg["speculate"].as_bool().unwrap_or(true),
-                    profile: msg["profile"].as_bool().unwrap_or(false),
-                };
-                let text = msg["text"].as_str().unwrap_or_default();
-                let result = speak(&engine, text, &options, |x| {
-                    buf.clear();
-                    buf.push(0);
-                    pcm16(x, &mut buf);
-                    packet(&mut s, &buf)
-                });
-                match result {
-                    Err(e) => {
-                        let _ = packet(&mut s, &[&[1u8][..], e.to_string().as_bytes()].concat());
-                    }
-                    Ok(report) => {
-                        if let Some(report) = report {
-                            let _ = packet(
-                                &mut s,
-                                &[&[2u8][..], report.to_string().as_bytes()].concat(),
-                            );
-                        }
-                        let _ = packet(&mut s, &[]);
-                    }
-                }
-            }
-            _ => {
-                let _ = packet(&mut s, &[]);
-            }
-        }
-    }
-    Ok(())
-}
-fn start() -> io::Result<()> {
-    if !resident() {
-        let mut p = Command::new(env::current_exe()?)
-            .arg("--serve")
-            .process_group(0)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()?;
-        let end = Instant::now() + Duration::from_secs(60);
-        while !resident() {
-            if p.try_wait()?.is_some() {
-                return Err(io::Error::other(
-                    "Startup failed. Run ./speak --serve for details",
-                ));
-            }
-            if Instant::now() > end {
-                let _ = p.kill();
-                let _ = p.wait();
-                return Err(io::Error::other("Startup timeout"));
-            }
-            thread::sleep(Duration::from_millis(5));
-        }
-    }
-    println!("VieNeu ready");
-    Ok(())
-}
 fn arg(it: &mut impl Iterator<Item = String>) -> io::Result<String> {
     it.next().ok_or_else(|| io::Error::other(HELP))
 }
+/// The VieNeu folder, three levels above the executable's.
+fn home() -> Option<PathBuf> {
+    let home = env::current_exe()
+        .ok()?
+        .parent()?
+        .ancestors()
+        .nth(3)?
+        .to_owned();
+    home.join(MODELS).is_dir().then_some(home)
+}
+/// What the command asks for besides speaking.
+enum Action {
+    Speak,
+    Voices,
+    CompileAne,
+    Serve,
+    Start,
+    Status,
+    Stop,
+}
 fn run() -> io::Result<()> {
     let cwd = env::current_dir()?;
-    let root = env::current_exe()?
-        .parent()
-        .unwrap()
-        .ancestors()
-        .nth(3)
-        .unwrap()
-        .to_owned();
-    env::set_current_dir(root)?;
-    if !vieneu::supported() {
-        return Err(io::Error::other(
-            "VieNeu needs a Mac with an M4 chip or later",
-        ));
+    if let Some(home) = home() {
+        env::set_current_dir(home)?;
     }
     let mut args = env::args().skip(1);
+    let mut action = Action::Speak;
+    let mut models = None::<PathBuf>;
+    let mut threads = None::<usize>;
     let mut text = None;
     let mut voice = String::from("Mai Anh");
     let mut seed = 42u32;
@@ -231,32 +87,14 @@ fn run() -> io::Result<()> {
                 println!("{HELP}");
                 return Ok(());
             }
-            "--voices" => {
-                for v in vieneu::voices(MODELS).map_err(io::Error::other)? {
-                    println!("{v}")
-                }
-                return Ok(());
-            }
-            "--compile-ane" => {
-                return if vieneu::compile_core_ml(Path::new(MODELS)) {
-                    Ok(())
-                } else {
-                    Err(io::Error::other("Core ML compilation failed"))
-                };
-            }
-            "--serve" => return serve(),
-            "--start" => return start(),
-            "--status" => {
-                println!("{}", if resident() { "running" } else { "stopped" });
-                return Ok(());
-            }
-            "--stop" => {
-                if resident() {
-                    request(&json!({"command":"stop"}), |_| Ok(()))?;
-                }
-                println!("stopped");
-                return Ok(());
-            }
+            "--voices" => action = Action::Voices,
+            "--compile-ane" => action = Action::CompileAne,
+            "--serve" => action = Action::Serve,
+            "--start" => action = Action::Start,
+            "--status" => action = Action::Status,
+            "--stop" => action = Action::Stop,
+            "--models" => models = Some(cwd.join(arg(&mut args)?)),
+            "--threads" => threads = Some(arg(&mut args)?.parse().map_err(io::Error::other)?),
             "--air" => air = true,
             "--stdout-f32" => stdout_f32 = true,
             "--" if text.is_none() => {
@@ -275,6 +113,53 @@ fn run() -> io::Result<()> {
             _ => return Err(io::Error::other(HELP)),
         }
     }
+    // A folder or a number of threads given by name asks for an engine of its own, not the one
+    // the resident process holds.
+    let asked = models.is_some() || threads.is_some();
+    let threads = threads.unwrap_or(0);
+    let models = models.unwrap_or_else(|| PathBuf::from(MODELS));
+    // The rest only read a file or talk to the socket. These compile and run code for an M4.
+    if !matches!(action, Action::Voices | Action::Status | Action::Stop) && !vieneu::supported() {
+        return Err(io::Error::other(
+            "VieNeu needs a Mac with an M4 chip or later",
+        ));
+    }
+    match action {
+        Action::Speak => {}
+        Action::Voices => {
+            for v in vieneu::voices(&models).map_err(io::Error::other)? {
+                println!("{v}")
+            }
+            return Ok(());
+        }
+        Action::CompileAne => {
+            return if vieneu::compile_core_ml(&models) {
+                Ok(())
+            } else {
+                Err(io::Error::other("Core ML compilation failed"))
+            };
+        }
+        Action::Serve => return resident::serve(&models, threads),
+        Action::Start => return resident::start(&models, threads, asked),
+        Action::Status => {
+            println!(
+                "{}",
+                if resident::running() {
+                    "running"
+                } else {
+                    "stopped"
+                }
+            );
+            return Ok(());
+        }
+        Action::Stop => {
+            if resident::running() {
+                resident::request(&json!({"command":"stop"}), |_| Ok(()))?;
+            }
+            println!("stopped");
+            return Ok(());
+        }
+    }
     if (air || stdout_f32) && path.is_some()
         || air && stdout_f32
         || !air && text.is_none()
@@ -282,10 +167,10 @@ fn run() -> io::Result<()> {
     {
         return Err(io::Error::other(HELP));
     }
-    let engine = if resident() {
+    let engine = if !asked && resident::running() {
         None
     } else {
-        Some(VieNeu::open(MODELS).map_err(io::Error::other)?)
+        Some(VieNeu::open_with(&models, Config { threads }).map_err(io::Error::other)?)
     };
     let options = Options {
         voice,
@@ -293,7 +178,7 @@ fn run() -> io::Result<()> {
         speculate,
         profile: profiled,
     };
-    let mut samples = Vec::with_capacity(PACKET);
+    let mut samples = Vec::with_capacity(BLOCK);
     let mut say = |line: &str,
                    emit: &mut (dyn FnMut(&[u8]) -> io::Result<()> + Send)|
      -> io::Result<()> {
@@ -308,7 +193,7 @@ fn run() -> io::Result<()> {
             }
             Ok(())
         } else {
-            request(
+            resident::request(
                 &json!({"command":"speak","voice":options.voice,"seed":seed,"text":line,"speculate":speculate,"profile":profiled}),
                 emit,
             )
@@ -317,7 +202,7 @@ fn run() -> io::Result<()> {
     if stdout_f32 {
         // Both resident and single-shot synthesis deliver the same PCM16.
         // Convert one packet at a time to the TinyASR streaming format.
-        let mut block = Vec::with_capacity(PACKET * 2);
+        let mut block = Vec::with_capacity(BLOCK * 2);
         say(text.as_ref().unwrap(), &mut |b| {
             if !b.len().is_multiple_of(2) {
                 return Err(io::Error::other("Incomplete PCM sample"));

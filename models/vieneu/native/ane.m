@@ -35,8 +35,16 @@ static BOOL reportPlan(NSURL *url, MLModelConfiguration *cfg) {
     }
     return NO;
 }
+// vn_ff does nothing without `feed`, which only a complete load sets.
+void vn_ane_clear(void) {
+    feed = nil;
+    features = nil;
+    for (int i = 0; i < 4; i++)
+        models[i] = nil;
+}
 int vn_ane(const char *folder, int compile) {
     @autoreleasepool {
+        vn_ane_clear();
         NSURL *dir = [NSURL fileURLWithFileSystemRepresentation:folder isDirectory:YES relativeToURL:nil];
         NSError *error = nil;
         MLModelConfiguration *cfg = [MLModelConfiguration new];

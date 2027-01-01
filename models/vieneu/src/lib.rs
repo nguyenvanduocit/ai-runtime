@@ -1,7 +1,8 @@
 //! Single-channel sampling for the 1024-entry V3 Turbo codebooks.
 use std::slice;
 
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+// NEON projections. The name is from the Mac, where they were first used.
+#[cfg(target_arch = "aarch64")]
 pub mod apple;
 
 const VOCAB: usize = 1024;
