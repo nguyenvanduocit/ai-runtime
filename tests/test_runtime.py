@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from cli.catalog import ROOT
 from gateway.server import Gateway
-from gateway.workers import Worker
+from gateway.workers import VieNeu, Worker
 from tools.bench import exclusive, summary
 
 
@@ -79,6 +79,19 @@ class ApiTest(unittest.TestCase):
 
 
 class ToolsTest(unittest.TestCase):
+    def test_vieneu_starts_no_resident_process_on_windows(self):
+        with (
+            patch("gateway.workers.executable", return_value="vieneu-native.exe"),
+            patch("gateway.workers.os.name", "nt"),
+            patch("gateway.workers.sp.Popen") as start,
+            patch("gateway.workers.sp.check_output") as status,
+        ):
+            worker = VieNeu()
+            worker.start()
+            worker.close()
+        start.assert_not_called()
+        status.assert_not_called()
+
     def test_benchmark_lock(self):
         with (
             tempfile.TemporaryDirectory() as folder,

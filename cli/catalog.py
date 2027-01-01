@@ -16,9 +16,9 @@ BINARIES = {
     "vieneu": "native/target/release/vieneu-native",
 }
 DEVICES = {
-    "clef": ["cuda"] if os.name == "nt" else (["metal"] if APPLE else []),
+    "clef": ["metal"] if APPLE else (["cpu", "cuda"] if os.name == "nt" else ["cpu"]),
     "tinyasr": ["cpu", "metal", "ane", "gpu", "hybrid"] if APPLE else ["cpu"],
-    "vieneu": ["metal"] if APPLE else [],
+    "vieneu": ["metal"] if APPLE else ["cpu"],
 }
 WEIGHTS = {
     "clef": [

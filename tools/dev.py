@@ -41,24 +41,27 @@ def pull(name):
         call(root, "./setup.sh")
 
 
-def command(action, name):
+def command(action, name, features=None):
     root = MODELS / name
     if action == "setup":
         if name == "tinyasr":
-            call(root, "./build-apple.sh" if APPLE else "./build-native.sh")
-            return
+            if APPLE:
+                call(root, "./build-apple.sh")
+                return
         pull(name)
         if name == "vieneu":
             return
         action = "build"
-    if action == "build" and name == "tinyasr":
+    if action == "build" and name == "tinyasr" and APPLE:
         call(root, "./build-native.sh")
         return
     packages = [root]
-    if name == "vieneu" and APPLE:
+    if name == "vieneu":
         packages.append(root / "native")
+    extra = ["--features", features] if features else []
     for package in packages:
-        native = name == "tinyasr" or (name == "vieneu" and package == root and APPLE)
+        # Other computers pick their instructions at run time, as an app that embeds the crate does.
+        native = APPLE and (name == "tinyasr" or (name == "vieneu" and package == root))
         if action == "clean":
             call(package, "cargo", "clean", "--target-dir", "target")
         elif action == "lint":
@@ -70,13 +73,14 @@ def command(action, name):
                 "--release",
                 "--locked",
                 "--all-targets",
+                *extra,
                 "--",
                 "-D",
                 "warnings",
                 native=native,
             )
         elif action == "build":
-            call(package, "cargo", "build", "--release", "--locked", native=native)
+            call(package, "cargo", "build", "--release", "--locked", *extra, native=native)
         else:
             flags = ["--include-ignored"] if action == "verify" else []
             call(
@@ -85,6 +89,7 @@ def command(action, name):
                 "test",
                 "--locked",
                 "--release",
+                *extra,
                 "--",
                 "--test-threads=1",
                 *flags,
@@ -107,7 +112,10 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("action", choices=["setup", "build", "test", "verify", "lint", "clean"])
     p.add_argument("model", choices=[*BINARIES, "all"])
+    p.add_argument("--features", help="Cargo features of one model, such as cuda for clef")
     args = p.parse_args()
+    if args.features and args.model == "all":
+        p.error("--features needs one model")
     if args.action in ("test", "verify", "lint") and args.model == "all":
         if args.action == "lint":
             for op in (["check"], ["format", "--check"]):
@@ -115,7 +123,7 @@ def main():
         else:
             call(ROOT, sys.executable, "-m", "unittest", "discover", "-s", "tests")
     for name in select(args.model):
-        command(args.action, name)
+        command(args.action, name, args.features)
     if args.action == "verify" and args.model == "all":
         call(ROOT, sys.executable, "-m", "tools.check_gateway")
         if APPLE:
