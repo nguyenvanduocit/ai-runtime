@@ -192,7 +192,7 @@ pub use model::tdt::Codes;
 pub use model::tdt::{Predictor, Score};
 #[cfg(feature = "accelerate")]
 pub use vad::Detector;
-#[cfg(all(feature = "accelerate", target_os = "macos", target_arch = "aarch64"))]
+#[cfg(sme)]
 pub use kernels::sme::supported;
 
 impl Models {

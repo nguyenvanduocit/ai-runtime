@@ -1,5 +1,5 @@
 //! How many threads to use when the caller does not say: the fast cores of this device,
-//! without hyper-threads and without the small cores of a phone, and at most [`MOST`].
+//! without hyper-threads and without the small cores of an Android phone, and at most [`MOST`].
 
 /// More threads than this gain little: the backbone waits for memory, and speech is
 /// already far ahead of playback. Desktop processors still gain up to eight.
@@ -74,7 +74,14 @@ fn list_of(text: &str) -> Vec<usize> {
         .collect()
 }
 
-#[cfg(target_vendor = "apple")]
+/// An iPhone has two fast cores, which generation and decoding fill. The small ones still bring
+/// the first sound a quarter sooner.
+#[cfg(target_os = "ios")]
+fn fast_cores() -> Option<usize> {
+    None
+}
+
+#[cfg(all(target_vendor = "apple", not(target_os = "ios")))]
 fn fast_cores() -> Option<usize> {
     let mut count = 0u32;
     let mut size = size_of::<u32>();
@@ -90,7 +97,7 @@ fn fast_cores() -> Option<usize> {
     };
     (status == 0).then_some(count as usize)
 }
-#[cfg(target_vendor = "apple")]
+#[cfg(all(target_vendor = "apple", not(target_os = "ios")))]
 unsafe extern "C" {
     fn sysctlbyname(
         name: *const std::ffi::c_char,

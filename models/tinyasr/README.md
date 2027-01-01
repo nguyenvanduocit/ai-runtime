@@ -113,7 +113,7 @@ The runtime loads the front end and packs the Vietnamese model in parallel. The 
 - **arm64:** NEON, with dot product and int8 matrix instructions where present. On Apple chips with the matrix unit (SME2; M4 and A18) the `accelerate` feature uses it, and NEON on older iPhones. Building for iOS needs Xcode.
 - **`accelerate`** is on by default. Outside Apple chips it only keeps features and token scores between decoding passes.
 
-By default one thread runs per performance core: the fastest kind of core on an iPhone, the cores that are not little ones on Android and Linux arm64, and at most four elsewhere. `Options::threads` or `--threads` changes it. Fewer threads use less CPU time: on Linux arm64, live audio with previews cost 0.40 CPU seconds per second with one thread and 0.59 with four.
+By default one thread runs per performance core: the fastest kind of core on an iPhone (one thread if it has the matrix unit, which its cores share), the cores that are not little ones on Android and Linux arm64, and at most four elsewhere. `Options::threads` or `--threads` changes it. Fewer threads use less CPU time: on Linux arm64, live audio with previews cost 0.40 CPU seconds per second with one thread and 0.59 with four.
 
 Against the [original library](https://github.com/dkaraush/tinyasr/tree/c2e03f26442ab2e4b9e14c3919a85eede2f86d84), both built without flags, on recordings from FLEURS with beam width four. Compute time is seconds of work for one second of audio, loaded model, whole files:
 
@@ -122,6 +122,8 @@ Against the [original library](https://github.com/dkaraush/tinyasr/tree/c2e03f26
 | Mac mini M4 | 1 | 0.036 | 0.017 |
 | | 2 | 0.021 | 0.013 |
 | | 4 | 0.016 | 0.012 |
+| iPhone 16e (A18), warm from use | 1 | 0.071 | 0.035 |
+| | 2 | 0.065 | 0.040 |
 | Linux arm64 in Docker on the M4 (no matrix unit used) | 1 | 0.043 | 0.044 |
 | | 2 | 0.027 | 0.028 |
 | | 4 | 0.020 | 0.020 |
@@ -137,6 +139,7 @@ On arm64 without the matrix unit, compute time is the same as the original's. Lo
 | Computer | Load, original | Load, now | Peak memory, original | Peak memory, now |
 |---|---:|---:|---:|---:|
 | Mac mini M4 | 73 ms | 14 ms | 332 MB | 297 MB |
+| iPhone 16e, 2 threads | 175 ms | 32 ms | 209 MB | 208 MB |
 | Linux arm64 | 92 ms | 24 ms | 190 MB | 146 MB |
 | Android emulator | 131 ms | 33 ms | 189 MB | 141 MB |
 | Windows | 382 ms | 104 ms | 164 MB | 117 MB |
@@ -161,7 +164,7 @@ The two builds do not do equal work here. Before speech, this one keeps up to a 
 
 On the first 400 FLEURS recordings, one scorer counts 7.06% wrong words on the Mac, 7.08% on the Android emulator (arm64 without the matrix unit) and 7.01% on Windows (x86-64). The three differ in the text of 29 to 40 recordings.
 
-iOS has been built and tested in the simulator only; nothing was measured on an iPhone. To measure a computer or phone, give the benchmark the models folder and 16 kHz mono WAVs or a folder of them:
+The iPhone slows down as it warms up: its first runs, while cool, took 0.025 s per second of audio with one or two threads. Warm, live audio cost 0.28 s per second with previews and 0.024 s without, with one thread. iOS ends a program that computes for about 20 seconds without showing anything, so measure a phone in short runs. No Android phone was measured. To measure a computer or phone, give the benchmark the models folder and 16 kHz mono WAVs or a folder of them:
 
 ```sh
 cargo run --release --example bench -- models --threads 2 recordings/

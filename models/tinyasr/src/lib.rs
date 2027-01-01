@@ -126,11 +126,16 @@ impl Default for Options {
 }
 
 /// One thread per performance core, which is where the larger steps run best: on a Mac or an iPhone the fastest kind of
-/// core, on an Android or Linux arm64 chip with big and little cores all but the little ones. At most 4 elsewhere (and
-/// on those chips), as more adds little.
+/// core (one thread on an iPhone with the matrix unit), on an Android or Linux arm64 chip with big and little cores all
+/// but the little ones. At most 4 elsewhere (and on those chips), as more adds little.
 #[doc(hidden)]
 pub fn default_threads() -> usize {
     let available = std::thread::available_parallelism().map_or(1, |n| n.get());
+    // Two fast cores share the matrix unit of an iPhone: the second adds heat and no speed.
+    #[cfg(all(target_os = "ios", target_arch = "aarch64", feature = "accelerate"))]
+    if tinyasr::supported() {
+        return 1;
+    }
     #[cfg(all(target_vendor = "apple", target_arch = "aarch64"))]
     {
         unsafe extern "C" {

@@ -95,7 +95,7 @@ let wish = &reply.choice("wish").unwrap().name;
 
 - **Open once, at the start of the app.** Loading takes most of the time. Keep the handle.
 - **Threads.** `VieNeu` and `Clef` have a thread of their own and take one request at a time. Clone the handle to use it elsewhere. A process can have one of each open. `TinyAsr` runs on the caller's thread, and several threads can share one through an `Arc`.
-- **Cores.** On the CPU, VieNeu takes the fast cores by default, at most four on ARM and eight on x86-64. `VieNeu::open_with(models, Config { threads })` sets another number. TinyASR takes the performance cores of a Mac or an iPhone and at most four elsewhere; set `threads` in the `Options` of `TinyAsr::open_with`. Clef takes one thread per physical core on the CPU; `Options::default().threads(n)` with `Clef::open_with` changes it, up to 256.
+- **Cores.** On the CPU, VieNeu takes the fast cores by default, at most four on ARM and eight on x86-64, and four cores on an iPhone. `VieNeu::open_with(models, Config { threads })` sets another number. TinyASR takes the performance cores of a Mac, one or two threads on an iPhone and at most four elsewhere; set `threads` in the `Options` of `TinyAsr::open_with`. Clef takes one thread per physical core on the CPU; `Options::default().threads(n)` with `Clef::open_with` changes it, up to 256.
 - **Async apps.** All calls block. Use `tokio::task::spawn_blocking` or a thread.
 - **Audio callbacks.** Keep these calls off the thread that records or plays. Pass blocks through a channel.
 - **Model files.** Do not change or cut short a model file while it is open: the engines read from it as they run. To update one, write a new file and open that.

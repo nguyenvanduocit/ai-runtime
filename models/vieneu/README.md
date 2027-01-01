@@ -108,7 +108,7 @@ native/target/release/vieneu-native.exe --models models -v "Hải Đăng" -o cha
 
 For a phone, make the files on a computer and put them in the app. The resident mode (`--start`, `--serve`) needs Unix sockets, so it is not on Windows.
 
-By default the engine takes the fast cores of the device, at most four on ARM and eight on x86-64. Set another count with `--threads N` or `Config { threads }`. Generation and decoding are always two threads, so 1 behaves like 2. The weights are mapped read-only.
+By default the engine takes the fast cores of the device, at most four on ARM and eight on x86-64, and four cores on an iPhone. Set another count with `--threads N` or `Config { threads }`. Generation and decoding are always two threads, so 1 behaves like 2. The weights are mapped read-only.
 
 ### Speed
 
@@ -120,6 +120,8 @@ Medians with the model loaded, for sentences of about 1.5, 5 and 8 seconds of sp
 | M4, dotprod | 4 | 52 / 81 / 107 | 118 / 360 / 619 | 13× / 14× / 13× | 290 MiB |
 | M4, dotprod | 2 | 94 / 155 / 216 | 206 / 577 / 989 | 7.4× / 8.6× / 8.3× | 290 MiB |
 | M4, ONNX | 4 | 83 / 109 / 132 | 273 / 760 / 1,367 | 6.2× / 6.5× / 6.4× | 900 MiB |
+| iPhone 16e (A18), SME2 | 4 | 124 / 184 / 269 | 295 / 866 / 1,513 | 5.2× / 5.7× / 5.4× | 287 MiB |
+| iPhone 16e (A18), SME2 | 2 | 178 / 258 / 358 | 348 / 956 / 1,640 | 4.4× / 5.2× / 5.0× | 287 MiB |
 | M1, Linux | 4 | 67 / 103 / 140 | 157 / 471 / 817 | 9.2× / 11× / 11× | 290 MiB |
 | M1, Linux | 2 | 113 / 187 / 257 | 244 / 697 / 1,197 | 5.9× / 7.2× / 7.2× | 290 MiB |
 | M1, Linux, ONNX | 4 | 410 / 438 / 547 | 1,643 / 4,876 / 8,982 | 1.0× / 1.1× / 1.0× | 700 MiB |
@@ -129,7 +131,7 @@ Medians with the model loaded, for sentences of about 1.5, 5 and 8 seconds of sp
 | Xeon E5-2699 v4, Windows, AVX2 | 4 | 291 / 467 / 632 | 533 / 1,446 / 2,406 | 2.9× / 3.5× / 3.5× | 280 MiB |
 | Xeon, Windows, ONNX | 8 | 321 / 370 / 424 | 1,277 / 3,756 / 6,683 | 1.3× / 1.4× / 1.4× | 700–820 MiB |
 
-The M4 and the Xeon were in use for other work during these runs. The Xeon is an old two-socket server processor. No phone, no x86-64 Linux machine and no AVX-512 processor has been timed. The iOS build passed its tests in the simulator, which says nothing about the speed of a phone.
+The M4 and the Xeon were in use for other work during these runs. The Xeon is an old two-socket server processor. The iPhone was warm from earlier runs, which slows it down; the numbers are medians of four launches with two rounds each. No Android phone, no x86-64 Linux machine and no AVX-512 processor has been timed.
 
 ### Speech
 
